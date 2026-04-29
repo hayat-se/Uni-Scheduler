@@ -5,26 +5,43 @@ import {
   Building2,
   Users,
   LogOut,
-  Bell,
   Menu,
-  X
+  X,
+  UserCheck,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import NotificationBell from '../components/NotificationBell'
+import { supabase } from '../lib/supabase'
 
 const AdminLayout = () => {
   const { profile, signOut } = useAuth()
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [pendingCount, setPendingCount] = useState(0)
+
+  useEffect(() => {
+    fetchPendingCount()
+  }, [])
+
+  const fetchPendingCount = async () => {
+    const { count } = await supabase
+      .from('users')
+      .select('*', { count: 'exact', head: true })
+      .eq('role', 'hod')
+      .eq('is_active', false)
+    setPendingCount(count || 0)
+  }
 
   const handleSignOut = async () => {
     await signOut()
-    navigate('/login')
+    navigate('/')
   }
 
   const navigation = [
-    { name: 'Dashboard', href: '/admin', icon: LayoutDashboard, end: true },
-    { name: 'Departments', href: '/admin/departments', icon: Building2 },
-    { name: 'Users', href: '/admin/users', icon: Users },
+    { name: 'Dashboard',   href: '/admin',             icon: LayoutDashboard, end: true },
+    { name: 'Departments', href: '/admin/departments',  icon: Building2 },
+    { name: 'Users',       href: '/admin/users',        icon: Users },
+    { name: 'Approvals',   href: '/admin/approvals',    icon: UserCheck, badge: pendingCount },
   ]
 
   return (
@@ -72,15 +89,22 @@ const AdminLayout = () => {
                 end={item.end}
                 onClick={() => setSidebarOpen(false)}
                 className={({ isActive }) =>
-                  `flex items-center px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${
+                  `flex items-center justify-between px-3 py-2.5 text-sm font-medium rounded-lg transition-colors ${
                     isActive
                       ? 'bg-primary-50 text-primary-700'
                       : 'text-gray-700 hover:bg-gray-100'
                   }`
                 }
               >
-                <item.icon className="w-5 h-5 mr-3 flex-shrink-0" />
-                {item.name}
+                <div className="flex items-center">
+                  <item.icon className="w-5 h-5 mr-3 flex-shrink-0" />
+                  {item.name}
+                </div>
+                {item.badge > 0 && (
+                  <span className="bg-yellow-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
+                    {item.badge}
+                  </span>
+                )}
               </NavLink>
             ))}
           </nav>
@@ -131,10 +155,7 @@ const AdminLayout = () => {
           </div>
 
           <div className="flex items-center space-x-2">
-            <button className="relative p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg">
-              <Bell className="w-5 h-5" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full" />
-            </button>
+            <NotificationBell />
             <span className="badge badge-info hidden sm:inline-flex">Admin</span>
           </div>
         </header>

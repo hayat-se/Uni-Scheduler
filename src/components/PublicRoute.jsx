@@ -20,8 +20,7 @@ const PublicRoute = () => {
     return <Navigate to={roleHome[profile.role] || '/admin'} replace />
   }
 
-  // Logged in but profile not loaded yet → wait (brief spinner)
-  // This prevents the login page from flashing after navigate()
+  // Logged in but profile not loaded yet → wait
   if (user && !profile) return <LoadingSpinner fullScreen />
 
   // Not logged in → show login/register

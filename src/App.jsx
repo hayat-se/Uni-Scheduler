@@ -7,16 +7,24 @@ import PublicRoute from './components/PublicRoute'
 // Auth Pages
 import LoginPage from './pages/auth/LoginPage'
 import RegisterPage from './pages/auth/RegisterPage'
+import RoleSelectPage from './pages/auth/RoleSelectPage'
+import PendingApprovalPage from './pages/auth/PendingApprovalPage'
 
 // Admin Pages
 import AdminLayout from './layouts/AdminLayout'
 import AdminDashboard from './pages/admin/AdminDashboard'
 import DepartmentsPage from './pages/admin/DepartmentsPage'
 import UsersPage from './pages/admin/UsersPage'
+import AdminApprovalsPage from './pages/admin/ApprovalsPage'
 
 // HOD Pages
 import HODLayout from './layouts/HODLayout'
 import HODDashboard from './pages/hod/HODDashboard'
+import TimetablePage from './pages/hod/TimetablePage'
+import CourseAssignmentPage from './pages/hod/CourseAssignmentPage'
+import TeacherProfilesPage from './pages/hod/TeacherProfilesPage'
+import HODSettingsPage from './pages/hod/HODSettingsPage'
+import ApprovalsPage from './pages/hod/ApprovalsPage'
 
 // Coordinator Pages
 import CoordinatorLayout from './layouts/CoordinatorLayout'
@@ -58,8 +66,10 @@ function App() {
         <Routes>
           {/* Public Routes */}
           <Route element={<PublicRoute />}>
+            <Route path="/" element={<RoleSelectPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/register/pending" element={<PendingApprovalPage />} />
           </Route>
 
           {/* Admin Routes */}
@@ -68,6 +78,7 @@ function App() {
               <Route index element={<AdminDashboard />} />
               <Route path="departments" element={<DepartmentsPage />} />
               <Route path="users" element={<UsersPage />} />
+              <Route path="approvals" element={<AdminApprovalsPage />} />
             </Route>
           </Route>
 
@@ -75,6 +86,11 @@ function App() {
           <Route element={<ProtectedRoute allowedRoles={['hod']} />}>
             <Route path="/hod" element={<HODLayout />}>
               <Route index element={<HODDashboard />} />
+              <Route path="timetable" element={<TimetablePage />} />
+              <Route path="courses" element={<CourseAssignmentPage />} />
+              <Route path="teachers" element={<TeacherProfilesPage />} />
+              <Route path="approvals" element={<ApprovalsPage />} />
+              <Route path="settings" element={<HODSettingsPage />} />
             </Route>
           </Route>
 
@@ -92,9 +108,8 @@ function App() {
             </Route>
           </Route>
 
-          {/* Default redirect based on role */}
-          <Route path="/" element={<Navigate to="/login" replace />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          {/* Default redirect */}
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>
     </Router>
