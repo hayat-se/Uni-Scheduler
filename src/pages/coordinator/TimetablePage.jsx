@@ -402,71 +402,20 @@ const TimetablePage = () => {
       const duration = parseInt(createForm.duration)
       const endSlot = startSlot + duration - 1
 
-      // Validate Jumma Break (synchronous, fast check)
-      const jummaBreakViolation = validateJummaBreak(createForm.day, startSlot, endSlot)
-
-      if (jummaBreakViolation) {
-        toast.error(jummaBreakViolation.message)
-        setSubmitting(false)
-        return
+      // Run all validations using master validation function
+      const slotData = {
+        course_assignment_id: createForm.course_assignment_id,
+        room_id: createForm.room_id,
+        day: createForm.day,
+        start_slot: startSlot,
+        end_slot: endSlot
       }
 
-      // Validate Lab Course Rules (synchronous, fast check)
-      const labCourseViolation = validateLabCourseRules(course, createForm.room_id, startSlot, endSlot, rooms)
+      const validationErrors = await validateSlot(slotData)
 
-      if (labCourseViolation) {
-        toast.error(labCourseViolation.message)
-        setSubmitting(false)
-        return
-      }
-
-      // Validate Theory 2 CH Rules (synchronous, fast check)
-      const theory2CHViolation = validateTheory2CHRules(course, startSlot, endSlot)
-
-      if (theory2CHViolation) {
-        toast.error(theory2CHViolation.message)
-        setSubmitting(false)
-        return
-      }
-
-      // Validate teacher conflict
-      const teacherConflict = await validateTeacherConflict(
-        assignment.teacher_id,
-        createForm.day,
-        startSlot,
-        endSlot
-      )
-
-      if (teacherConflict) {
-        toast.error(teacherConflict.message)
-        setSubmitting(false)
-        return
-      }
-
-      // Validate room conflict
-      const roomConflict = await validateRoomConflict(
-        createForm.room_id,
-        createForm.day,
-        startSlot,
-        endSlot
-      )
-
-      if (roomConflict) {
-        toast.error(roomConflict.message)
-        setSubmitting(false)
-        return
-      }
-
-      // Validate section conflict
-      const sectionConflict = await validateSectionConflict(
-        selectedSection,
-        createForm.day,
-        startSlot,
-        endSlot
-      )
-
-      if (sectionConflict) {
-        toast.error(sectionConflict.message)
+      if (validationErrors.length > 0) {
+        // Display all validation errors
+        validationErrors.forEach(error => toast.error(error))
         setSubmitting(false)
         return
       }
@@ -491,8 +440,8 @@ const TimetablePage = () => {
         throw new Error(`Unsupported course type: ${course.course_type}`)
       }
 
-      // Prepare slot data
-      const slotData = {
+      // Prepare slot data for insertion
+      const insertData = {
         section_id: selectedSection,
         day: createForm.day,
         start_slot: startSlot,
@@ -506,7 +455,7 @@ const TimetablePage = () => {
       // Insert into timetable_slots table
       const { error } = await supabase
         .from('timetable_slots')
-        .insert([slotData])
+        .insert([insertData])
         .select()
 
       if (error) throw error
@@ -599,74 +548,20 @@ const TimetablePage = () => {
       const duration = parseInt(editForm.duration)
       const endSlot = startSlot + duration - 1
 
-      // Validate Jumma Break (synchronous, fast check)
-      const jummaBreakViolation = validateJummaBreak(editForm.day, startSlot, endSlot)
-
-      if (jummaBreakViolation) {
-        toast.error(jummaBreakViolation.message)
-        setSubmitting(false)
-        return
+      // Run all validations using master validation function (exclude current slot)
+      const slotData = {
+        course_assignment_id: editForm.course_assignment_id,
+        room_id: editForm.room_id,
+        day: editForm.day,
+        start_slot: startSlot,
+        end_slot: endSlot
       }
 
-      // Validate Lab Course Rules (synchronous, fast check)
-      const labCourseViolation = validateLabCourseRules(course, editForm.room_id, startSlot, endSlot, rooms)
+      const validationErrors = await validateSlot(slotData, editForm.slot_id)
 
-      if (labCourseViolation) {
-        toast.error(labCourseViolation.message)
-        setSubmitting(false)
-        return
-      }
-
-      // Validate Theory 2 CH Rules (synchronous, fast check)
-      const theory2CHViolation = validateTheory2CHRules(course, startSlot, endSlot)
-
-      if (theory2CHViolation) {
-        toast.error(theory2CHViolation.message)
-        setSubmitting(false)
-        return
-      }
-
-      // Validate teacher conflict (exclude current slot)
-      const teacherConflict = await validateTeacherConflict(
-        assignment.teacher_id,
-        editForm.day,
-        startSlot,
-        endSlot,
-        editForm.slot_id
-      )
-
-      if (teacherConflict) {
-        toast.error(teacherConflict.message)
-        setSubmitting(false)
-        return
-      }
-
-      // Validate room conflict (exclude current slot)
-      const roomConflict = await validateRoomConflict(
-        editForm.room_id,
-        editForm.day,
-        startSlot,
-        endSlot,
-        editForm.slot_id
-      )
-
-      if (roomConflict) {
-        toast.error(roomConflict.message)
-        setSubmitting(false)
-        return
-      }
-
-      // Validate section conflict (exclude current slot)
-      const sectionConflict = await validateSectionConflict(
-        selectedSection,
-        editForm.day,
-        startSlot,
-        endSlot,
-        editForm.slot_id
-      )
-
-      if (sectionConflict) {
-        toast.error(sectionConflict.message)
+      if (validationErrors.length > 0) {
+        // Display all validation errors
+        validationErrors.forEach(error => toast.error(error))
         setSubmitting(false)
         return
       }
@@ -1029,6 +924,184 @@ const TimetablePage = () => {
     }
     
     return null
+  }
+
+  const validateTheory3CHRules = async (courseAssignmentId, sectionId, day, startSlot, endSlot, excludeSlotId = null) => {
+    try {
+      // Get the course info first
+      const assignment = courseAssignments.find(a => a.id === courseAssignmentId)
+      if (!assignment?.courses) return null
+      
+      const course = assignment.courses
+      
+      // Check if this is a 3 CH theory course
+      if (course.credit_hours !== 3 || course.course_type !== 'theory') {
+        return null
+      }
+      
+      // Calculate current slot duration
+      const currentSlotDuration = endSlot - startSlot + 1
+      
+      // Rule: 3 CH theory must be split into 1 slot + 2 slots on different days
+      // Valid durations: 1 or 2
+      if (currentSlotDuration !== 1 && currentSlotDuration !== 2) {
+        return {
+          type: 'theory_3ch_violation',
+          message: 'Theory courses (3 CH) must be split: 1 slot on one day and 2 consecutive slots on another day'
+        }
+      }
+      
+      // Query all slots for the same course_assignment_id in the section
+      let query = supabase
+        .from('timetable_slots')
+        .select('id, day, start_slot, end_slot')
+        .eq('section_id', sectionId)
+        .eq('course_assignment_id', courseAssignmentId)
+      
+      // Exclude current slot when editing
+      if (excludeSlotId) {
+        query = query.neq('id', excludeSlotId)
+      }
+      
+      const { data: existingSlots, error } = await query
+      
+      if (error) throw error
+      
+      // If this is the first slot being created, allow it (will validate when second slot is added)
+      if (!existingSlots || existingSlots.length === 0) {
+        return null
+      }
+      
+      // If there's already 2 or more slots, don't allow more
+      if (existingSlots.length >= 2) {
+        return {
+          type: 'theory_3ch_violation',
+          message: 'Theory courses (3 CH) can only have 2 separate slot entries (1 slot + 2 slots)'
+        }
+      }
+      
+      // There's exactly 1 existing slot - validate the combination
+      const existingSlot = existingSlots[0]
+      const existingDuration = existingSlot.end_slot - existingSlot.start_slot + 1
+      
+      // Check if slots are on different days
+      if (existingSlot.day === day) {
+        return {
+          type: 'theory_3ch_violation',
+          message: 'Theory courses (3 CH) must be split across different days'
+        }
+      }
+      
+      // Check if we have the correct combination: one 1-slot and one 2-slot
+      const durations = [currentSlotDuration, existingDuration].sort()
+      
+      if (durations[0] !== 1 || durations[1] !== 2) {
+        return {
+          type: 'theory_3ch_violation',
+          message: 'Theory courses (3 CH) must be split: 1 slot on one day and 2 consecutive slots on another day'
+        }
+      }
+      
+      return null
+    } catch (err) {
+      console.error('validateTheory3CHRules error:', err)
+      return {
+        type: 'validation_error',
+        message: 'Failed to validate 3 CH theory course rules'
+      }
+    }
+  }
+
+  // Master Validation Function
+  const validateSlot = async (slotData, excludeSlotId = null) => {
+    const errors = []
+    
+    const { 
+      course_assignment_id, 
+      room_id, 
+      day, 
+      start_slot, 
+      end_slot 
+    } = slotData
+    
+    // Get course and teacher info
+    const assignment = courseAssignments.find(a => a.id === course_assignment_id)
+    if (!assignment?.courses) {
+      errors.push('Course information not found')
+      return errors
+    }
+    
+    const course = assignment.courses
+    const teacherId = assignment.teacher_id
+    
+    // 1. Validate Jumma Break (synchronous)
+    const jummaBreakViolation = validateJummaBreak(day, start_slot, end_slot)
+    if (jummaBreakViolation) {
+      errors.push(jummaBreakViolation.message)
+    }
+    
+    // 2. Validate Lab Course Rules (synchronous)
+    const labCourseViolation = validateLabCourseRules(course, room_id, start_slot, end_slot, rooms)
+    if (labCourseViolation) {
+      errors.push(labCourseViolation.message)
+    }
+    
+    // 3. Validate Theory 2 CH Rules (synchronous)
+    const theory2CHViolation = validateTheory2CHRules(course, start_slot, end_slot)
+    if (theory2CHViolation) {
+      errors.push(theory2CHViolation.message)
+    }
+    
+    // 4. Validate Theory 3 CH Rules (async)
+    const theory3CHViolation = await validateTheory3CHRules(
+      course_assignment_id,
+      selectedSection,
+      day,
+      start_slot,
+      end_slot,
+      excludeSlotId
+    )
+    if (theory3CHViolation) {
+      errors.push(theory3CHViolation.message)
+    }
+    
+    // 5. Validate Teacher Conflict (async)
+    const teacherConflict = await validateTeacherConflict(
+      teacherId,
+      day,
+      start_slot,
+      end_slot,
+      excludeSlotId
+    )
+    if (teacherConflict) {
+      errors.push(teacherConflict.message)
+    }
+    
+    // 6. Validate Room Conflict (async)
+    const roomConflict = await validateRoomConflict(
+      room_id,
+      day,
+      start_slot,
+      end_slot,
+      excludeSlotId
+    )
+    if (roomConflict) {
+      errors.push(roomConflict.message)
+    }
+    
+    // 7. Validate Section Conflict (async)
+    const sectionConflict = await validateSectionConflict(
+      selectedSection,
+      day,
+      start_slot,
+      end_slot,
+      excludeSlotId
+    )
+    if (sectionConflict) {
+      errors.push(sectionConflict.message)
+    }
+    
+    return errors
   }
 
   // Helper function to check if a slot is Friday Jumma Break
