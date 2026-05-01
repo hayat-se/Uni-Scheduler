@@ -397,6 +397,25 @@ const TimetablePage = () => {
 
       const course = assignment.courses
       
+      // Calculate end_slot from start_slot and duration
+      const startSlot = parseInt(createForm.start_slot)
+      const duration = parseInt(createForm.duration)
+      const endSlot = startSlot + duration - 1
+
+      // Validate teacher conflict
+      const teacherConflict = await validateTeacherConflict(
+        assignment.teacher_id,
+        createForm.day,
+        startSlot,
+        endSlot
+      )
+
+      if (teacherConflict) {
+        toast.error(teacherConflict.message)
+        setSubmitting(false)
+        return
+      }
+      
       // Determine slot_type based on course_type and credit_hours
       // Allowed values: 'theory_1ch', 'theory_2ch', 'theory_3ch', 'lab'
       let slotType = ''
@@ -416,11 +435,6 @@ const TimetablePage = () => {
       } else {
         throw new Error(`Unsupported course type: ${course.course_type}`)
       }
-
-      // Calculate end_slot from start_slot and duration
-      const startSlot = parseInt(createForm.start_slot)
-      const duration = parseInt(createForm.duration)
-      const endSlot = startSlot + duration - 1
 
       // Prepare slot data
       const slotData = {
@@ -525,6 +539,26 @@ const TimetablePage = () => {
 
       const course = assignment.courses
       
+      // Calculate end_slot from start_slot and duration
+      const startSlot = parseInt(editForm.start_slot)
+      const duration = parseInt(editForm.duration)
+      const endSlot = startSlot + duration - 1
+
+      // Validate teacher conflict (exclude current slot)
+      const teacherConflict = await validateTeacherConflict(
+        assignment.teacher_id,
+        editForm.day,
+        startSlot,
+        endSlot,
+        editForm.slot_id
+      )
+
+      if (teacherConflict) {
+        toast.error(teacherConflict.message)
+        setSubmitting(false)
+        return
+      }
+      
       // Determine slot_type based on course_type and credit_hours
       let slotType = ''
       
@@ -543,11 +577,6 @@ const TimetablePage = () => {
       } else {
         throw new Error(`Unsupported course type: ${course.course_type}`)
       }
-
-      // Calculate end_slot from start_slot and duration
-      const startSlot = parseInt(editForm.start_slot)
-      const duration = parseInt(editForm.duration)
-      const endSlot = startSlot + duration - 1
 
       // Prepare update data
       const updateData = {
@@ -625,6 +654,87 @@ const TimetablePage = () => {
       toast.error(`Failed to delete slot: ${err.message}`)
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  // Validation Functions
+
+  const validateTeacherConflict = async (teacherId, day, startSlot, endSlot, excludeSlotId = null) => {
+    try {
+      // Query timetable_slots for same teacher at same day/time across all sections
+      let query = supabase
+        .from('timetable_slots')
+        .select(`
+          id,
+          day,
+          start_slot,
+          end_slot,
+          section_id,
+          course_assignment_id,
+          sections!inner(name)
+        `)
+        .eq('day', day)
+
+      // Exclude current slot when editing
+      if (excludeSlotId) {
+        query = query.neq('id', excludeSlotId)
+      }
+
+      const { data: slots, error } = await query
+
+      if (error) throw error
+
+      if (!slots || slots.length === 0) return null
+
+      // Get course assignments to find teacher IDs
+      const assignmentIds = [...new Set(slots.map(s => s.course_assignment_id).filter(Boolean))]
+      
+      if (assignmentIds.length === 0) return null
+
+      const { data: assignments, error: assignmentsError } = await supabase
+        .from('course_assignments')
+        .select('id, teacher_id')
+        .in('id', assignmentIds)
+
+      if (assignmentsError) throw assignmentsError
+
+      // Filter slots that belong to the same teacher
+      const teacherSlots = slots.filter(slot => {
+        const assignment = assignments.find(a => a.id === slot.course_assignment_id)
+        return assignment?.teacher_id === teacherId
+      })
+
+      // Check for overlapping time slots
+      for (const slot of teacherSlots) {
+        // Check if time ranges overlap
+        const hasOverlap = !(endSlot < slot.start_slot || startSlot > slot.end_slot)
+        
+        if (hasOverlap) {
+          // Get teacher name for error message
+          const { data: teacher } = await supabase
+            .from('users')
+            .select('full_name, title_prefix')
+            .eq('id', teacherId)
+            .single()
+
+          const teacherName = teacher ? `${teacher.title_prefix} ${teacher.full_name}` : 'Teacher'
+          const timeRange = `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
+          const sectionName = slot.sections?.name || 'another section'
+          
+          return {
+            type: 'teacher_conflict',
+            message: `${teacherName} is already scheduled in ${sectionName} at ${day.charAt(0).toUpperCase() + day.slice(1)} ${timeRange}`
+          }
+        }
+      }
+
+      return null
+    } catch (err) {
+      console.error('validateTeacherConflict error:', err)
+      return {
+        type: 'validation_error',
+        message: 'Failed to validate teacher availability'
+      }
     }
   }
 
