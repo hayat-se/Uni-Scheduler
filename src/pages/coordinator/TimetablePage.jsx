@@ -420,6 +420,15 @@ const TimetablePage = () => {
         return
       }
 
+      // Validate Theory 2 CH Rules (synchronous, fast check)
+      const theory2CHViolation = validateTheory2CHRules(course, startSlot, endSlot)
+
+      if (theory2CHViolation) {
+        toast.error(theory2CHViolation.message)
+        setSubmitting(false)
+        return
+      }
+
       // Validate teacher conflict
       const teacherConflict = await validateTeacherConflict(
         assignment.teacher_id,
@@ -604,6 +613,15 @@ const TimetablePage = () => {
 
       if (labCourseViolation) {
         toast.error(labCourseViolation.message)
+        setSubmitting(false)
+        return
+      }
+
+      // Validate Theory 2 CH Rules (synchronous, fast check)
+      const theory2CHViolation = validateTheory2CHRules(course, startSlot, endSlot)
+
+      if (theory2CHViolation) {
+        toast.error(theory2CHViolation.message)
         setSubmitting(false)
         return
       }
@@ -989,6 +1007,23 @@ const TimetablePage = () => {
         return {
           type: 'lab_course_violation',
           message: 'Lab courses (1 CH) must be scheduled in a lab room'
+        }
+      }
+    }
+    
+    return null
+  }
+
+  const validateTheory2CHRules = (course, startSlot, endSlot) => {
+    // Check if this is a 2 CH theory course
+    if (course.credit_hours === 2 && course.course_type === 'theory') {
+      // Rule: Must span exactly 2 consecutive time slots on the same day
+      const slotDuration = endSlot - startSlot + 1
+      
+      if (slotDuration !== 2) {
+        return {
+          type: 'theory_2ch_violation',
+          message: 'Theory courses (2 CH) must be exactly 2 consecutive slots on the same day'
         }
       }
     }
