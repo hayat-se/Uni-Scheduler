@@ -402,6 +402,24 @@ const TimetablePage = () => {
       const duration = parseInt(createForm.duration)
       const endSlot = startSlot + duration - 1
 
+      // Validate Jumma Break (synchronous, fast check)
+      const jummaBreakViolation = validateJummaBreak(createForm.day, startSlot, endSlot)
+
+      if (jummaBreakViolation) {
+        toast.error(jummaBreakViolation.message)
+        setSubmitting(false)
+        return
+      }
+
+      // Validate Lab Course Rules (synchronous, fast check)
+      const labCourseViolation = validateLabCourseRules(course, createForm.room_id, startSlot, endSlot, rooms)
+
+      if (labCourseViolation) {
+        toast.error(labCourseViolation.message)
+        setSubmitting(false)
+        return
+      }
+
       // Validate teacher conflict
       const teacherConflict = await validateTeacherConflict(
         assignment.teacher_id,
@@ -412,6 +430,34 @@ const TimetablePage = () => {
 
       if (teacherConflict) {
         toast.error(teacherConflict.message)
+        setSubmitting(false)
+        return
+      }
+
+      // Validate room conflict
+      const roomConflict = await validateRoomConflict(
+        createForm.room_id,
+        createForm.day,
+        startSlot,
+        endSlot
+      )
+
+      if (roomConflict) {
+        toast.error(roomConflict.message)
+        setSubmitting(false)
+        return
+      }
+
+      // Validate section conflict
+      const sectionConflict = await validateSectionConflict(
+        selectedSection,
+        createForm.day,
+        startSlot,
+        endSlot
+      )
+
+      if (sectionConflict) {
+        toast.error(sectionConflict.message)
         setSubmitting(false)
         return
       }
@@ -544,6 +590,24 @@ const TimetablePage = () => {
       const duration = parseInt(editForm.duration)
       const endSlot = startSlot + duration - 1
 
+      // Validate Jumma Break (synchronous, fast check)
+      const jummaBreakViolation = validateJummaBreak(editForm.day, startSlot, endSlot)
+
+      if (jummaBreakViolation) {
+        toast.error(jummaBreakViolation.message)
+        setSubmitting(false)
+        return
+      }
+
+      // Validate Lab Course Rules (synchronous, fast check)
+      const labCourseViolation = validateLabCourseRules(course, editForm.room_id, startSlot, endSlot, rooms)
+
+      if (labCourseViolation) {
+        toast.error(labCourseViolation.message)
+        setSubmitting(false)
+        return
+      }
+
       // Validate teacher conflict (exclude current slot)
       const teacherConflict = await validateTeacherConflict(
         assignment.teacher_id,
@@ -555,6 +619,36 @@ const TimetablePage = () => {
 
       if (teacherConflict) {
         toast.error(teacherConflict.message)
+        setSubmitting(false)
+        return
+      }
+
+      // Validate room conflict (exclude current slot)
+      const roomConflict = await validateRoomConflict(
+        editForm.room_id,
+        editForm.day,
+        startSlot,
+        endSlot,
+        editForm.slot_id
+      )
+
+      if (roomConflict) {
+        toast.error(roomConflict.message)
+        setSubmitting(false)
+        return
+      }
+
+      // Validate section conflict (exclude current slot)
+      const sectionConflict = await validateSectionConflict(
+        selectedSection,
+        editForm.day,
+        startSlot,
+        endSlot,
+        editForm.slot_id
+      )
+
+      if (sectionConflict) {
+        toast.error(sectionConflict.message)
         setSubmitting(false)
         return
       }
@@ -736,6 +830,170 @@ const TimetablePage = () => {
         message: 'Failed to validate teacher availability'
       }
     }
+  }
+
+  const validateRoomConflict = async (roomId, day, startSlot, endSlot, excludeSlotId = null) => {
+    try {
+      // Query timetable_slots for same room at same day/time across all sections
+      let query = supabase
+        .from('timetable_slots')
+        .select(`
+          id,
+          day,
+          start_slot,
+          end_slot,
+          room_id,
+          sections!inner(name)
+        `)
+        .eq('room_id', roomId)
+        .eq('day', day)
+
+      // Exclude current slot when editing
+      if (excludeSlotId) {
+        query = query.neq('id', excludeSlotId)
+      }
+
+      const { data: slots, error } = await query
+
+      if (error) throw error
+
+      if (!slots || slots.length === 0) return null
+
+      // Check for overlapping time slots
+      for (const slot of slots) {
+        // Check if time ranges overlap
+        const hasOverlap = !(endSlot < slot.start_slot || startSlot > slot.end_slot)
+        
+        if (hasOverlap) {
+          // Get room details for error message
+          const { data: room } = await supabase
+            .from('rooms')
+            .select('room_number')
+            .eq('id', roomId)
+            .single()
+
+          const roomNumber = room?.room_number || 'Room'
+          const timeRange = `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
+          const sectionName = slot.sections?.name || 'another section'
+          
+          return {
+            type: 'room_conflict',
+            message: `Room ${roomNumber} is already booked in ${sectionName} at ${day.charAt(0).toUpperCase() + day.slice(1)} ${timeRange}`
+          }
+        }
+      }
+
+      return null
+    } catch (err) {
+      console.error('validateRoomConflict error:', err)
+      return {
+        type: 'validation_error',
+        message: 'Failed to validate room availability'
+      }
+    }
+  }
+
+  const validateSectionConflict = async (sectionId, day, startSlot, endSlot, excludeSlotId = null) => {
+    try {
+      // Query timetable_slots for same section at same day/time
+      let query = supabase
+        .from('timetable_slots')
+        .select(`
+          id,
+          day,
+          start_slot,
+          end_slot,
+          course_assignment_id
+        `)
+        .eq('section_id', sectionId)
+        .eq('day', day)
+
+      // Exclude current slot when editing
+      if (excludeSlotId) {
+        query = query.neq('id', excludeSlotId)
+      }
+
+      const { data: slots, error } = await query
+
+      if (error) throw error
+
+      if (!slots || slots.length === 0) return null
+
+      // Check for overlapping time slots
+      for (const slot of slots) {
+        // Check if time ranges overlap
+        const hasOverlap = !(endSlot < slot.start_slot || startSlot > slot.end_slot)
+        
+        if (hasOverlap) {
+          // Get section name for error message
+          const { data: section } = await supabase
+            .from('sections')
+            .select('name')
+            .eq('id', sectionId)
+            .single()
+
+          const sectionName = section?.name || 'Section'
+          const timeRange = `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
+          
+          return {
+            type: 'section_conflict',
+            message: `Section ${sectionName} already has a class at ${day.charAt(0).toUpperCase() + day.slice(1)} ${timeRange}`
+          }
+        }
+      }
+
+      return null
+    } catch (err) {
+      console.error('validateSectionConflict error:', err)
+      return {
+        type: 'validation_error',
+        message: 'Failed to validate section availability'
+      }
+    }
+  }
+
+  const validateJummaBreak = (day, startSlot, endSlot) => {
+    // Check if day is Friday and slot range overlaps with slots 5 or 6 (Jumma Break: 12:30-2:30 PM)
+    if (day === 'friday') {
+      // Check if the slot range includes slot 5 or 6
+      const overlapsJummaBreak = (startSlot <= 6 && endSlot >= 5)
+      
+      if (overlapsJummaBreak) {
+        return {
+          type: 'jumma_break_violation',
+          message: 'Cannot schedule classes during Jumma Break (Friday 12:30-2:30 PM)'
+        }
+      }
+    }
+    
+    return null
+  }
+
+  const validateLabCourseRules = (course, roomId, startSlot, endSlot, rooms) => {
+    // Check if this is a lab course (1 CH, type 'lab')
+    if (course.credit_hours === 1 && course.course_type === 'lab') {
+      // Rule 1: Must span exactly 3 consecutive time slots
+      const slotDuration = endSlot - startSlot + 1
+      
+      if (slotDuration !== 3) {
+        return {
+          type: 'lab_course_violation',
+          message: 'Lab courses (1 CH) must be exactly 3 consecutive slots on the same day'
+        }
+      }
+      
+      // Rule 2: Must be in a lab room
+      const selectedRoom = rooms.find(r => r.id === roomId)
+      
+      if (!selectedRoom || selectedRoom.type !== 'lab') {
+        return {
+          type: 'lab_course_violation',
+          message: 'Lab courses (1 CH) must be scheduled in a lab room'
+        }
+      }
+    }
+    
+    return null
   }
 
   // Helper function to check if a slot is Friday Jumma Break
