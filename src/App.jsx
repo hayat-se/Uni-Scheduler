@@ -29,6 +29,13 @@ import ApprovalsPage from './pages/hod/ApprovalsPage'
 // Coordinator Pages
 import CoordinatorLayout from './layouts/CoordinatorLayout'
 import CoordinatorDashboard from './pages/coordinator/CoordinatorDashboard'
+import CoordinatorTimetablePage from './pages/coordinator/TimetablePage'
+import SemestersPage from './pages/coordinator/SemestersPage'
+import SectionsPage from './pages/coordinator/SectionsPage'
+import CoursesPage from './pages/coordinator/CoursesPage'
+import RoomsPage from './pages/coordinator/RoomsPage'
+import TeachersPage from './pages/coordinator/TeachersPage'
+import CoordinatorApprovalsPage from './pages/coordinator/ApprovalsPage'
 
 // Teacher Pages
 import TeacherLayout from './layouts/TeacherLayout'
@@ -98,6 +105,13 @@ function App() {
           <Route element={<ProtectedRoute allowedRoles={['coordinator']} />}>
             <Route path="/coordinator" element={<CoordinatorLayout />}>
               <Route index element={<CoordinatorDashboard />} />
+              <Route path="timetable" element={<CoordinatorTimetablePage />} />
+              <Route path="approvals" element={<CoordinatorApprovalsPage />} />
+              <Route path="semesters" element={<SemestersPage />} />
+              <Route path="sections" element={<SectionsPage />} />
+              <Route path="courses" element={<CoursesPage />} />
+              <Route path="rooms" element={<RoomsPage />} />
+              <Route path="teachers" element={<TeachersPage />} />
             </Route>
           </Route>
 
