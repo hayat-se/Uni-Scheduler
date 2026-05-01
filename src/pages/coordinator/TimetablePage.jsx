@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { CalendarDays } from 'lucide-react'
+import { CalendarDays, X } from 'lucide-react'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import toast from 'react-hot-toast'
 
@@ -38,6 +38,29 @@ const TimetablePage = () => {
   const [timetableSlots, setTimetableSlots] = useState([])
   const [colorMap, setColorMap] = useState({})
   const [loading, setLoading] = useState(false)
+  
+  // Modal state
+  const [showCreateModal, setShowCreateModal] = useState(false)
+  const [showEditModal, setShowEditModal] = useState(false)
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [courseAssignments, setCourseAssignments] = useState([])
+  const [rooms, setRooms] = useState([])
+  const [createForm, setCreateForm] = useState({
+    course_assignment_id: '',
+    room_id: '',
+    day: '',
+    start_slot: '',
+    duration: ''
+  })
+  const [editForm, setEditForm] = useState({
+    slot_id: '',
+    course_assignment_id: '',
+    room_id: '',
+    day: '',
+    start_slot: '',
+    duration: ''
+  })
+  const [submitting, setSubmitting] = useState(false)
 
   // Fetch semesters on component mount
   useEffect(() => {
@@ -57,6 +80,8 @@ const TimetablePage = () => {
   useEffect(() => {
     if (selectedSection) {
       fetchTimetable()
+      fetchCourseAssignments()
+      fetchRooms()
     }
   }, [selectedSection])
 
@@ -202,6 +227,407 @@ const TimetablePage = () => {
     }
   }
 
+  const fetchCourseAssignments = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('course_assignments')
+        .select('id, course_id, teacher_id')
+        .eq('section_id', selectedSection)
+
+      if (error) throw error
+
+      if (!data || data.length === 0) {
+        setCourseAssignments([])
+        return
+      }
+
+      // Fetch courses separately
+      const courseIds = [...new Set(data.map(a => a.course_id).filter(Boolean))]
+      
+      let coursesMap = {}
+      if (courseIds.length > 0) {
+        const { data: courses, error: coursesError } = await supabase
+          .from('courses')
+          .select('id, name, short_code, credit_hours, course_type')
+          .in('id', courseIds)
+        
+        if (coursesError) throw coursesError
+        
+        ;(courses || []).forEach(c => { coursesMap[c.id] = c })
+      }
+
+      // Fetch teachers separately
+      const teacherIds = [...new Set(data.map(a => a.teacher_id).filter(Boolean))]
+      
+      let teachersMap = {}
+      if (teacherIds.length > 0) {
+        const { data: teachers, error: teachersError } = await supabase
+          .from('users')
+          .select('id, full_name, title_prefix')
+          .in('id', teacherIds)
+        
+        if (teachersError) throw teachersError
+        
+        ;(teachers || []).forEach(t => { teachersMap[t.id] = t })
+      }
+
+      // Enrich assignments with course and teacher data
+      const enriched = data.map(a => ({
+        ...a,
+        courses: coursesMap[a.course_id] || null,
+        users: teachersMap[a.teacher_id] || null,
+      }))
+
+      setCourseAssignments(enriched)
+    } catch (err) {
+      console.error('fetchCourseAssignments error:', err)
+      toast.error(`Failed to load course assignments: ${err.message}`)
+    }
+  }
+
+  const fetchRooms = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('rooms')
+        .select('id, room_number, type, capacity')
+        .eq('department_id', profile.department_id)
+        .eq('is_active', true)
+        .order('room_number')
+
+      if (error) throw error
+
+      setRooms(data || [])
+    } catch (err) {
+      console.error('fetchRooms:', err)
+      toast.error('Failed to load rooms')
+    }
+  }
+
+  const handleCellClick = (day, slotNum) => {
+    // Check if this is Friday Jumma Break
+    if (isFriday12to2(day, slotNum)) {
+      return
+    }
+
+    // Check if there's already a slot here
+    const existingSlot = getSlotForCell(day, slotNum)
+    if (existingSlot) {
+      // Open edit modal with existing slot data
+      const duration = existingSlot.end_slot - existingSlot.start_slot + 1
+      setEditForm({
+        slot_id: existingSlot.id,
+        course_assignment_id: existingSlot.course_assignment_id,
+        room_id: existingSlot.room_id,
+        day: existingSlot.day,
+        start_slot: existingSlot.start_slot,
+        duration: duration.toString()
+      })
+      setShowEditModal(true)
+      return
+    }
+
+    // Open create modal with pre-filled data
+    setCreateForm({
+      course_assignment_id: '',
+      room_id: '',
+      day: day,
+      start_slot: slotNum,
+      duration: ''
+    })
+    setShowCreateModal(true)
+  }
+
+  const handleCourseChange = (assignmentId) => {
+    setCreateForm({ ...createForm, course_assignment_id: assignmentId })
+    
+    // Auto-populate recommended duration based on credit hours
+    const assignment = courseAssignments.find(a => a.id === assignmentId)
+    if (assignment?.courses) {
+      const creditHours = assignment.courses.credit_hours
+      let recommendedDuration = ''
+      
+      if (creditHours === 1) {
+        recommendedDuration = '3' // Lab courses: 3 slots
+      } else if (creditHours === 2) {
+        recommendedDuration = '2' // 2 CH theory: 2 slots
+      } else if (creditHours === 3) {
+        recommendedDuration = '2' // 3 CH theory: default to 2 slots (can also be 1)
+      }
+      
+      setCreateForm(prev => ({ ...prev, duration: recommendedDuration }))
+    }
+  }
+
+  const getDurationOptions = () => {
+    const assignment = courseAssignments.find(a => a.id === createForm.course_assignment_id)
+    if (!assignment?.courses) return []
+    
+    const creditHours = assignment.courses.credit_hours
+    
+    if (creditHours === 1) {
+      return [{ value: '3', label: '3 slots (Lab)' }]
+    } else if (creditHours === 2) {
+      return [{ value: '2', label: '2 slots' }]
+    } else if (creditHours === 3) {
+      return [
+        { value: '1', label: '1 slot' },
+        { value: '2', label: '2 slots' }
+      ]
+    }
+    
+    return []
+  }
+
+  const handleCreateSlot = async (e) => {
+    e.preventDefault()
+    
+    if (!createForm.course_assignment_id || !createForm.room_id || !createForm.duration) {
+      toast.error('Please fill in all required fields')
+      return
+    }
+
+    setSubmitting(true)
+    
+    try {
+      // Get the selected course assignment to extract course info
+      const assignment = courseAssignments.find(a => a.id === createForm.course_assignment_id)
+      if (!assignment?.courses) {
+        throw new Error('Course information not found')
+      }
+
+      const course = assignment.courses
+      
+      // Determine slot_type based on course_type and credit_hours
+      // Allowed values: 'theory_1ch', 'theory_2ch', 'theory_3ch', 'lab'
+      let slotType = ''
+      
+      if (course.course_type === 'lab') {
+        slotType = 'lab'
+      } else if (course.course_type === 'theory') {
+        if (course.credit_hours === 1) {
+          slotType = 'theory_1ch'
+        } else if (course.credit_hours === 2) {
+          slotType = 'theory_2ch'
+        } else if (course.credit_hours === 3) {
+          slotType = 'theory_3ch'
+        } else {
+          throw new Error(`Unsupported credit hours: ${course.credit_hours}`)
+        }
+      } else {
+        throw new Error(`Unsupported course type: ${course.course_type}`)
+      }
+
+      // Calculate end_slot from start_slot and duration
+      const startSlot = parseInt(createForm.start_slot)
+      const duration = parseInt(createForm.duration)
+      const endSlot = startSlot + duration - 1
+
+      // Prepare slot data
+      const slotData = {
+        section_id: selectedSection,
+        day: createForm.day,
+        start_slot: startSlot,
+        end_slot: endSlot,
+        room_id: createForm.room_id,
+        course_assignment_id: createForm.course_assignment_id,
+        slot_type: slotType,
+        is_published: false
+      }
+
+      // Insert into timetable_slots table
+      const { error } = await supabase
+        .from('timetable_slots')
+        .insert([slotData])
+        .select()
+
+      if (error) throw error
+
+      // Success - refresh the timetable grid
+      await fetchTimetable()
+      
+      // Show success toast
+      toast.success('Slot created successfully')
+      
+      // Close modal and reset form
+      setShowCreateModal(false)
+      setCreateForm({
+        course_assignment_id: '',
+        room_id: '',
+        day: '',
+        start_slot: '',
+        duration: ''
+      })
+    } catch (err) {
+      console.error('handleCreateSlot error:', err)
+      toast.error(`Failed to create slot: ${err.message}`)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleEditCourseChange = (assignmentId) => {
+    setEditForm({ ...editForm, course_assignment_id: assignmentId })
+    
+    // Auto-populate recommended duration based on credit hours
+    const assignment = courseAssignments.find(a => a.id === assignmentId)
+    if (assignment?.courses) {
+      const creditHours = assignment.courses.credit_hours
+      let recommendedDuration = ''
+      
+      if (creditHours === 1) {
+        recommendedDuration = '3' // Lab courses: 3 slots
+      } else if (creditHours === 2) {
+        recommendedDuration = '2' // 2 CH theory: 2 slots
+      } else if (creditHours === 3) {
+        recommendedDuration = '2' // 3 CH theory: default to 2 slots (can also be 1)
+      }
+      
+      setEditForm(prev => ({ ...prev, duration: recommendedDuration }))
+    }
+  }
+
+  const getEditDurationOptions = () => {
+    const assignment = courseAssignments.find(a => a.id === editForm.course_assignment_id)
+    if (!assignment?.courses) return []
+    
+    const creditHours = assignment.courses.credit_hours
+    
+    if (creditHours === 1) {
+      return [{ value: '3', label: '3 slots (Lab)' }]
+    } else if (creditHours === 2) {
+      return [{ value: '2', label: '2 slots' }]
+    } else if (creditHours === 3) {
+      return [
+        { value: '1', label: '1 slot' },
+        { value: '2', label: '2 slots' }
+      ]
+    }
+    
+    return []
+  }
+
+  const handleUpdateSlot = async (e) => {
+    e.preventDefault()
+    
+    if (!editForm.course_assignment_id || !editForm.room_id || !editForm.duration) {
+      toast.error('Please fill in all required fields')
+      return
+    }
+
+    setSubmitting(true)
+    
+    try {
+      // Get the selected course assignment to extract course info
+      const assignment = courseAssignments.find(a => a.id === editForm.course_assignment_id)
+      if (!assignment?.courses) {
+        throw new Error('Course information not found')
+      }
+
+      const course = assignment.courses
+      
+      // Determine slot_type based on course_type and credit_hours
+      let slotType = ''
+      
+      if (course.course_type === 'lab') {
+        slotType = 'lab'
+      } else if (course.course_type === 'theory') {
+        if (course.credit_hours === 1) {
+          slotType = 'theory_1ch'
+        } else if (course.credit_hours === 2) {
+          slotType = 'theory_2ch'
+        } else if (course.credit_hours === 3) {
+          slotType = 'theory_3ch'
+        } else {
+          throw new Error(`Unsupported credit hours: ${course.credit_hours}`)
+        }
+      } else {
+        throw new Error(`Unsupported course type: ${course.course_type}`)
+      }
+
+      // Calculate end_slot from start_slot and duration
+      const startSlot = parseInt(editForm.start_slot)
+      const duration = parseInt(editForm.duration)
+      const endSlot = startSlot + duration - 1
+
+      // Prepare update data
+      const updateData = {
+        day: editForm.day,
+        start_slot: startSlot,
+        end_slot: endSlot,
+        room_id: editForm.room_id,
+        course_assignment_id: editForm.course_assignment_id,
+        slot_type: slotType
+      }
+
+      // Update timetable_slots table
+      const { error } = await supabase
+        .from('timetable_slots')
+        .update(updateData)
+        .eq('id', editForm.slot_id)
+
+      if (error) throw error
+
+      // Success - refresh the timetable grid
+      await fetchTimetable()
+      
+      // Show success toast
+      toast.success('Slot updated successfully')
+      
+      // Close modal and reset form
+      setShowEditModal(false)
+      setEditForm({
+        slot_id: '',
+        course_assignment_id: '',
+        room_id: '',
+        day: '',
+        start_slot: '',
+        duration: ''
+      })
+    } catch (err) {
+      console.error('handleUpdateSlot error:', err)
+      toast.error(`Failed to update slot: ${err.message}`)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleDeleteSlot = async () => {
+    setSubmitting(true)
+    
+    try {
+      // Delete from timetable_slots table
+      const { error } = await supabase
+        .from('timetable_slots')
+        .delete()
+        .eq('id', editForm.slot_id)
+
+      if (error) throw error
+
+      // Success - refresh the timetable grid
+      await fetchTimetable()
+      
+      // Show success toast
+      toast.success('Slot deleted successfully')
+      
+      // Close modals and reset form
+      setShowDeleteConfirm(false)
+      setShowEditModal(false)
+      setEditForm({
+        slot_id: '',
+        course_assignment_id: '',
+        room_id: '',
+        day: '',
+        start_slot: '',
+        duration: ''
+      })
+    } catch (err) {
+      console.error('handleDeleteSlot error:', err)
+      toast.error(`Failed to delete slot: ${err.message}`)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   // Helper function to check if a slot is Friday Jumma Break
   const isFriday12to2 = (day, slotNum) =>
     day === 'friday' && (slotNum === 5 || slotNum === 6)
@@ -338,7 +764,11 @@ const TimetablePage = () => {
                           // Empty cell - no slot scheduled
                           if (!slotData) {
                             return (
-                              <td key={slot.n} className="px-2 py-2 border-r border-gray-200 min-h-[60px]">
+                              <td 
+                                key={slot.n} 
+                                className="px-2 py-2 border-r border-gray-200 min-h-[60px] cursor-pointer hover:bg-gray-50 transition-colors"
+                                onClick={() => handleCellClick(day, slot.n)}
+                              >
                               </td>
                             )
                           }
@@ -354,7 +784,10 @@ const TimetablePage = () => {
 
                           return (
                             <td key={slot.n} colSpan={span} className="px-1 py-1 border-r border-gray-200">
-                              <div className={`rounded-lg border p-1.5 text-xs ${colorClass}`}>
+                              <div 
+                                className={`rounded-lg border p-1.5 text-xs cursor-pointer hover:opacity-80 transition-opacity ${colorClass}`}
+                                onClick={() => handleCellClick(day, slot.n)}
+                              >
                                 <p className="font-semibold truncate">{course?.short_code}</p>
                                 <p className="truncate opacity-80">{teacher?.title_prefix} {teacher?.full_name}</p>
                                 <p className="truncate opacity-70">{slotData.room?.room_number}</p>
@@ -370,6 +803,312 @@ const TimetablePage = () => {
             </div>
           )}
         </>
+      )}
+
+      {/* Create Slot Modal */}
+      {showCreateModal && (
+        <div className="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
+          <div className="bg-white rounded-t-2xl sm:rounded-xl shadow-xl w-full sm:max-w-md">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200">
+              <h3 className="text-base font-semibold text-gray-900">Create Timetable Slot</h3>
+              <button 
+                onClick={() => setShowCreateModal(false)} 
+                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <form onSubmit={handleCreateSlot} className="px-5 py-4 space-y-4">
+              {/* Course Assignment Dropdown */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  Course Assignment <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={createForm.course_assignment_id}
+                  onChange={(e) => handleCourseChange(e.target.value)}
+                  className="input-field"
+                  required
+                >
+                  <option value="">Select a course</option>
+                  {courseAssignments.map((assignment) => (
+                    <option key={assignment.id} value={assignment.id}>
+                      {assignment.courses?.short_code} - {assignment.courses?.name} 
+                      ({assignment.users?.title_prefix} {assignment.users?.full_name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Room Dropdown */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  Room <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={createForm.room_id}
+                  onChange={(e) => setCreateForm({ ...createForm, room_id: e.target.value })}
+                  className="input-field"
+                  required
+                >
+                  <option value="">Select a room</option>
+                  {rooms.map((room) => (
+                    <option key={room.id} value={room.id}>
+                      {room.room_number} ({room.type}) - Capacity: {room.capacity}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Day and Start Slot (Pre-filled, read-only) */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                    Day
+                  </label>
+                  <input
+                    type="text"
+                    value={createForm.day.charAt(0).toUpperCase() + createForm.day.slice(1)}
+                    className="input-field bg-gray-50"
+                    readOnly
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                    Start Slot
+                  </label>
+                  <input
+                    type="text"
+                    value={`S${createForm.start_slot}`}
+                    className="input-field bg-gray-50"
+                    readOnly
+                  />
+                </div>
+              </div>
+
+              {/* Duration Dropdown */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  Duration <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={createForm.duration}
+                  onChange={(e) => setCreateForm({ ...createForm, duration: e.target.value })}
+                  className="input-field"
+                  required
+                  disabled={!createForm.course_assignment_id}
+                >
+                  <option value="">Select duration</option>
+                  {getDurationOptions().map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {createForm.course_assignment_id && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Duration options based on course credit hours
+                  </p>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex space-x-3 pt-2 pb-2">
+                <button 
+                  type="button" 
+                  onClick={() => setShowCreateModal(false)} 
+                  className="flex-1 btn-secondary"
+                  disabled={submitting}
+                >
+                  Cancel
+                </button>
+                <button 
+                  type="submit" 
+                  className="flex-1 btn-primary"
+                  disabled={!createForm.course_assignment_id || !createForm.room_id || !createForm.duration || submitting}
+                >
+                  {submitting ? 'Creating...' : 'Create Slot'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Slot Modal */}
+      {showEditModal && (
+        <div className="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
+          <div className="bg-white rounded-t-2xl sm:rounded-xl shadow-xl w-full sm:max-w-md">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200">
+              <h3 className="text-base font-semibold text-gray-900">Edit Timetable Slot</h3>
+              <button 
+                onClick={() => setShowEditModal(false)} 
+                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <form onSubmit={handleUpdateSlot} className="px-5 py-4 space-y-4">
+              {/* Course Assignment Dropdown */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  Course Assignment <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={editForm.course_assignment_id}
+                  onChange={(e) => handleEditCourseChange(e.target.value)}
+                  className="input-field"
+                  required
+                >
+                  <option value="">Select a course</option>
+                  {courseAssignments.map((assignment) => (
+                    <option key={assignment.id} value={assignment.id}>
+                      {assignment.courses?.short_code} - {assignment.courses?.name} 
+                      ({assignment.users?.title_prefix} {assignment.users?.full_name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Room Dropdown */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  Room <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={editForm.room_id}
+                  onChange={(e) => setEditForm({ ...editForm, room_id: e.target.value })}
+                  className="input-field"
+                  required
+                >
+                  <option value="">Select a room</option>
+                  {rooms.map((room) => (
+                    <option key={room.id} value={room.id}>
+                      {room.room_number} ({room.type}) - Capacity: {room.capacity}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Day and Start Slot (Pre-filled, read-only) */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                    Day
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.day.charAt(0).toUpperCase() + editForm.day.slice(1)}
+                    className="input-field bg-gray-50"
+                    readOnly
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                    Start Slot
+                  </label>
+                  <input
+                    type="text"
+                    value={`S${editForm.start_slot}`}
+                    className="input-field bg-gray-50"
+                    readOnly
+                  />
+                </div>
+              </div>
+
+              {/* Duration Dropdown */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  Duration <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={editForm.duration}
+                  onChange={(e) => setEditForm({ ...editForm, duration: e.target.value })}
+                  className="input-field"
+                  required
+                  disabled={!editForm.course_assignment_id}
+                >
+                  <option value="">Select duration</option>
+                  {getEditDurationOptions().map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {editForm.course_assignment_id && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Duration options based on course credit hours
+                  </p>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex space-x-3 pt-2 pb-2">
+                <button 
+                  type="button" 
+                  onClick={() => setShowDeleteConfirm(true)} 
+                  className="flex-1 bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors font-medium text-sm"
+                  disabled={submitting}
+                >
+                  Delete
+                </button>
+                <button 
+                  type="button" 
+                  onClick={() => setShowEditModal(false)} 
+                  className="flex-1 btn-secondary"
+                  disabled={submitting}
+                >
+                  Cancel
+                </button>
+                <button 
+                  type="submit" 
+                  className="flex-1 btn-primary"
+                  disabled={!editForm.course_assignment_id || !editForm.room_id || !editForm.duration || submitting}
+                >
+                  {submitting ? 'Updating...' : 'Update'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Dialog */}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center z-[60] p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-sm">
+            <div className="px-5 py-4">
+              <h3 className="text-lg font-semibold text-gray-900 mb-2">Delete Slot</h3>
+              <p className="text-sm text-gray-600 mb-4">
+                Are you sure you want to delete this timetable slot? This action cannot be undone.
+              </p>
+              <div className="flex space-x-3">
+                <button 
+                  type="button" 
+                  onClick={() => setShowDeleteConfirm(false)} 
+                  className="flex-1 btn-secondary"
+                  disabled={submitting}
+                >
+                  Cancel
+                </button>
+                <button 
+                  type="button" 
+                  onClick={handleDeleteSlot} 
+                  className="flex-1 bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors font-medium text-sm"
+                  disabled={submitting}
+                >
+                  {submitting ? 'Deleting...' : 'Delete'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
