@@ -61,6 +61,11 @@ const TimetablePage = () => {
     duration: ''
   })
   const [submitting, setSubmitting] = useState(false)
+  
+  // Conflict highlighting state
+  const [slotConflicts, setSlotConflicts] = useState({}) // { slotId: [array of conflict messages] }
+  const [showHeatmap, setShowHeatmap] = useState(false)
+  const [heatmapData, setHeatmapData] = useState({}) // { 'monday-1': conflictCount, ... }
 
   // Fetch semesters on component mount
   useEffect(() => {
@@ -84,6 +89,18 @@ const TimetablePage = () => {
       fetchRooms()
     }
   }, [selectedSection])
+
+  // Validate all slots when timetable or course assignments change
+  useEffect(() => {
+    if (timetableSlots.length > 0 && courseAssignments.length > 0 && rooms.length > 0) {
+      validateAllSlots()
+    }
+  }, [timetableSlots, courseAssignments, rooms])
+
+  // Calculate heatmap data when conflicts change
+  useEffect(() => {
+    calculateHeatmapData()
+  }, [slotConflicts, timetableSlots])
 
   const fetchSemesters = async () => {
     try {
@@ -1104,9 +1121,76 @@ const TimetablePage = () => {
     return errors
   }
 
+  // Validate all displayed slots for conflict highlighting
+  const validateAllSlots = async () => {
+    if (!timetableSlots || timetableSlots.length === 0) {
+      setSlotConflicts({})
+      return
+    }
+
+    const conflicts = {}
+
+    for (const slot of timetableSlots) {
+      const slotData = {
+        course_assignment_id: slot.course_assignment_id,
+        room_id: slot.room_id,
+        day: slot.day,
+        start_slot: slot.start_slot,
+        end_slot: slot.end_slot
+      }
+
+      const errors = await validateSlot(slotData, slot.id)
+      
+      if (errors.length > 0) {
+        conflicts[slot.id] = errors
+      }
+    }
+
+    setSlotConflicts(conflicts)
+  }
+
+  // Calculate heatmap data: conflict density for each day/slot combination
+  const calculateHeatmapData = () => {
+    const heatmap = {}
+
+    // Initialize all cells with 0 conflicts
+    DAYS.forEach(day => {
+      SLOTS.forEach(slot => {
+        const key = `${day}-${slot.n}`
+        heatmap[key] = 0
+      })
+    })
+
+    // Count conflicts for each cell
+    timetableSlots.forEach(slot => {
+      const conflicts = slotConflicts[slot.id] || []
+      const conflictCount = conflicts.length
+
+      // Add conflict count to all slots covered by this timetable slot
+      for (let slotNum = slot.start_slot; slotNum <= slot.end_slot; slotNum++) {
+        const key = `${slot.day}-${slotNum}`
+        heatmap[key] += conflictCount
+      }
+    })
+
+    setHeatmapData(heatmap)
+  }
+
   // Helper function to check if a slot is Friday Jumma Break
   const isFriday12to2 = (day, slotNum) =>
     day === 'friday' && (slotNum === 5 || slotNum === 6)
+
+  // Helper to get heatmap color class based on conflict count
+  const getHeatmapColorClass = (conflictCount) => {
+    if (conflictCount === 0) {
+      return 'bg-green-50 text-green-700'
+    } else if (conflictCount >= 1 && conflictCount <= 2) {
+      return 'bg-yellow-100 text-yellow-800'
+    } else {
+      // 3 or more conflicts
+      return 'bg-red-200 text-red-900'
+    }
+  }
 
   // Helper to find slot data for a given day and slot number
   const getSlotForCell = (day, slotNum) => {
@@ -1199,7 +1283,42 @@ const TimetablePage = () => {
             </div>
           ) : (
             /* Timetable Grid */
-            <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+            <>
+              {/* Toolbar with Heatmap Toggle */}
+              <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 mb-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    <button
+                      onClick={() => setShowHeatmap(!showHeatmap)}
+                      className={`px-4 py-2 rounded-lg font-medium text-sm transition-colors ${
+                        showHeatmap
+                          ? 'bg-blue-600 text-white hover:bg-blue-700'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      {showHeatmap ? 'Hide Heatmap' : 'Show Heatmap'}
+                    </button>
+                    {showHeatmap && (
+                      <div className="flex items-center space-x-3 ml-4">
+                        <div className="flex items-center space-x-1.5">
+                          <div className="w-4 h-4 bg-green-50 border border-green-200 rounded"></div>
+                          <span className="text-xs text-gray-600">0 conflicts</span>
+                        </div>
+                        <div className="flex items-center space-x-1.5">
+                          <div className="w-4 h-4 bg-yellow-100 border border-yellow-200 rounded"></div>
+                          <span className="text-xs text-gray-600">1-2 conflicts</span>
+                        </div>
+                        <div className="flex items-center space-x-1.5">
+                          <div className="w-4 h-4 bg-red-200 border border-red-300 rounded"></div>
+                          <span className="text-xs text-gray-600">3+ conflicts</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="min-w-full border-collapse">
                   <thead>
@@ -1257,13 +1376,24 @@ const TimetablePage = () => {
                           const course = slotData.course_assignment?.course
                           const teacher = slotData.course_assignment?.teacher
                           const colorClass = colorMap[course?.short_code] || COURSE_COLORS[0]
+                          
+                          // Check if this slot has conflicts
+                          const conflicts = slotConflicts[slotData.id] || []
+                          const hasConflicts = conflicts.length > 0
+                          const conflictBorderClass = hasConflicts ? 'border-red-500 border-2' : ''
 
                           return (
                             <td key={slot.n} colSpan={span} className="px-1 py-1 border-r border-gray-200">
                               <div 
-                                className={`rounded-lg border p-1.5 text-xs cursor-pointer hover:opacity-80 transition-opacity ${colorClass}`}
+                                className={`rounded-lg border p-1.5 text-xs cursor-pointer hover:opacity-80 transition-opacity relative ${colorClass} ${conflictBorderClass}`}
                                 onClick={() => handleCellClick(day, slot.n)}
+                                title={hasConflicts ? conflicts.join('\n') : ''}
                               >
+                                {hasConflicts && (
+                                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+                                    {conflicts.length}
+                                  </span>
+                                )}
                                 <p className="font-semibold truncate">{course?.short_code}</p>
                                 <p className="truncate opacity-80">{teacher?.title_prefix} {teacher?.full_name}</p>
                                 <p className="truncate opacity-70">{slotData.room?.room_number}</p>
