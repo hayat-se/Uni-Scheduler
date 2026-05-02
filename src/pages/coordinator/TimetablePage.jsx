@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { CalendarDays, X } from 'lucide-react'
+import { CalendarDays, X, History, CheckCircle, XCircle } from 'lucide-react'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import toast from 'react-hot-toast'
 
@@ -66,6 +66,17 @@ const TimetablePage = () => {
   const [slotConflicts, setSlotConflicts] = useState({}) // { slotId: [array of conflict messages] }
   const [showHeatmap, setShowHeatmap] = useState(false)
   const [heatmapData, setHeatmapData] = useState({}) // { 'monday-1': conflictCount, ... }
+  
+  // History modal state
+  const [showHistoryModal, setShowHistoryModal] = useState(false)
+  const [changeHistory, setChangeHistory] = useState([])
+  const [loadingHistory, setLoadingHistory] = useState(false)
+  
+  // Publish/Unpublish state
+  const [showPublishWarning, setShowPublishWarning] = useState(false)
+  const [publishConflicts, setPublishConflicts] = useState([])
+  const [publishing, setPublishing] = useState(false)
+  const [isPublished, setIsPublished] = useState(false)
 
   // Fetch semesters on component mount
   useEffect(() => {
@@ -87,6 +98,9 @@ const TimetablePage = () => {
       fetchTimetable()
       fetchCourseAssignments()
       fetchRooms()
+    } else {
+      // Reset published state when no section is selected
+      setIsPublished(false)
     }
   }, [selectedSection])
 
@@ -235,10 +249,15 @@ const TimetablePage = () => {
       uniqueCodes.forEach((c, i) => { map[c] = COURSE_COLORS[i % COURSE_COLORS.length] })
       setColorMap(map)
       setTimetableSlots(enriched)
+      
+      // Check if timetable is published (if any slot is published, consider the whole timetable published)
+      const hasPublishedSlots = enriched.some(s => s.is_published === true)
+      setIsPublished(hasPublishedSlots)
     } catch (err) {
       console.error('fetchTimetable:', err)
       toast.error('Failed to load timetable')
       setTimetableSlots([])
+      setIsPublished(false)
     } finally {
       setLoading(false)
     }
@@ -470,15 +489,21 @@ const TimetablePage = () => {
       }
 
       // Insert into timetable_slots table
-      const { error } = await supabase
+      const { data: insertedSlot, error } = await supabase
         .from('timetable_slots')
         .insert([insertData])
         .select()
+        .single()
 
       if (error) throw error
 
       // Success - refresh the timetable grid
       await fetchTimetable()
+
+      // Log the creation to audit trail (non-blocking) - AFTER refresh so slot exists
+      if (insertedSlot) {
+        logTimetableChange('create', insertedSlot.id, null, insertData)
+      }
       
       // Show success toast
       toast.success('Slot created successfully')
@@ -552,6 +577,15 @@ const TimetablePage = () => {
     setSubmitting(true)
     
     try {
+      // Capture old values before updating
+      const { data: oldSlot, error: fetchError } = await supabase
+        .from('timetable_slots')
+        .select('*')
+        .eq('id', editForm.slot_id)
+        .single()
+
+      if (fetchError) throw fetchError
+
       // Get the selected course assignment to extract course info
       const assignment = courseAssignments.find(a => a.id === editForm.course_assignment_id)
       if (!assignment?.courses) {
@@ -620,6 +654,9 @@ const TimetablePage = () => {
 
       if (error) throw error
 
+      // Log the update to audit trail (non-blocking)
+      logTimetableChange('update', editForm.slot_id, oldSlot, updateData)
+
       // Success - refresh the timetable grid
       await fetchTimetable()
       
@@ -648,6 +685,19 @@ const TimetablePage = () => {
     setSubmitting(true)
     
     try {
+      // Capture old values before deleting
+      const { data: oldSlot, error: fetchError } = await supabase
+        .from('timetable_slots')
+        .select('*')
+        .eq('id', editForm.slot_id)
+        .single()
+
+      if (fetchError) throw fetchError
+
+      // Log the deletion to audit trail BEFORE deleting (non-blocking)
+      // We do this first because after deletion, the foreign key won't exist
+      await logTimetableChange('delete', editForm.slot_id, oldSlot, null)
+
       // Delete from timetable_slots table
       const { error } = await supabase
         .from('timetable_slots')
@@ -1121,6 +1171,333 @@ const TimetablePage = () => {
     return errors
   }
 
+  // Audit Trail Logging Function
+  const logTimetableChange = async (changeType, slotId, oldValues = null, newValues = null) => {
+    try {
+      // Don't block the main operation - run asynchronously
+      const logData = {
+        timetable_slot_id: slotId,
+        change_type: changeType,
+        old_values: oldValues,
+        new_values: newValues,
+        changed_by: profile?.id,
+        status: 'approved' // For now, all changes are auto-approved (HOD approval workflow is Task 29)
+      }
+
+      // Insert audit log record (created_at is auto-generated by database)
+      const { error } = await supabase
+        .from('timetable_changes')
+        .insert([logData])
+
+      if (error) {
+        // Log error but don't throw - logging should not block main operation
+        console.error('Audit logging error:', error)
+        return false
+      }
+      return true
+    } catch (err) {
+      // Gracefully handle logging errors without blocking main operation
+      console.error('Failed to log timetable change:', err)
+      return false
+    }
+  }
+
+  // Fetch Change History for selected section
+  const fetchChangeHistory = async () => {
+    if (!selectedSection) return
+
+    setLoadingHistory(true)
+    try {
+      // First, check if we have any slots to query
+      if (timetableSlots.length === 0) {
+        setChangeHistory([])
+        setLoadingHistory(false)
+        return
+      }
+
+      // Fetch all changes for slots in the selected section
+      const { data: changes, error } = await supabase
+        .from('timetable_changes')
+        .select(`
+          id,
+          change_type,
+          old_values,
+          new_values,
+          created_at,
+          status,
+          changed_by,
+          timetable_slot_id,
+          users:changed_by (full_name, title_prefix)
+        `)
+        .in('timetable_slot_id', timetableSlots.map(s => s.id))
+        .order('created_at', { ascending: false })
+        .limit(50) // Show last 50 changes
+
+      if (error) throw error
+
+      // Enrich changes with readable information
+      const enrichedChanges = await Promise.all((changes || []).map(async (change) => {
+        const enriched = { ...change }
+
+        // Get course, teacher, and room info for old_values
+        if (change.old_values?.course_assignment_id) {
+          const { data: oldAssignment } = await supabase
+            .from('course_assignments')
+            .select('courses(name, short_code), users(full_name, title_prefix)')
+            .eq('id', change.old_values.course_assignment_id)
+            .single()
+          enriched.old_course = oldAssignment?.courses
+          enriched.old_teacher = oldAssignment?.users
+        }
+
+        if (change.old_values?.room_id) {
+          const { data: oldRoom } = await supabase
+            .from('rooms')
+            .select('room_number')
+            .eq('id', change.old_values.room_id)
+            .single()
+          enriched.old_room = oldRoom
+        }
+
+        // Get course, teacher, and room info for new_values
+        if (change.new_values?.course_assignment_id) {
+          const { data: newAssignment } = await supabase
+            .from('course_assignments')
+            .select('courses(name, short_code), users(full_name, title_prefix)')
+            .eq('id', change.new_values.course_assignment_id)
+            .single()
+          enriched.new_course = newAssignment?.courses
+          enriched.new_teacher = newAssignment?.users
+        }
+
+        if (change.new_values?.room_id) {
+          const { data: newRoom } = await supabase
+            .from('rooms')
+            .select('room_number')
+            .eq('id', change.new_values.room_id)
+            .single()
+          enriched.new_room = newRoom
+        }
+
+        return enriched
+      }))
+
+      setChangeHistory(enrichedChanges)
+    } catch (err) {
+      console.error('fetchChangeHistory error:', err)
+      toast.error('Failed to load change history')
+    } finally {
+      setLoadingHistory(false)
+    }
+  }
+
+  // Handle opening history modal
+  const handleViewHistory = () => {
+    setShowHistoryModal(true)
+    fetchChangeHistory()
+  }
+
+  // Format change data for display in user-friendly way
+  const formatChangeData = (change, isOld = false) => {
+    const values = isOld ? change.old_values : change.new_values
+    const course = isOld ? change.old_course : change.new_course
+    const teacher = isOld ? change.old_teacher : change.new_teacher
+    const room = isOld ? change.old_room : change.new_room
+
+    if (!values) return 'N/A'
+
+    const parts = []
+    
+    // Course name
+    if (course) {
+      parts.push(`${course.short_code} - ${course.name}`)
+    }
+    
+    // Teacher name
+    if (teacher) {
+      parts.push(`Teacher: ${teacher.title_prefix} ${teacher.full_name}`)
+    }
+    
+    // Room
+    if (room) {
+      parts.push(`Room: ${room.room_number}`)
+    }
+    
+    // Day and time
+    if (values.day) {
+      const dayName = values.day.charAt(0).toUpperCase() + values.day.slice(1)
+      const timeSlot = values.start_slot && values.end_slot 
+        ? `${SLOTS[values.start_slot - 1]?.label} - ${SLOTS[values.end_slot - 1]?.label}`
+        : `Slot ${values.start_slot}-${values.end_slot}`
+      parts.push(`${dayName}, ${timeSlot}`)
+    }
+    
+    return parts.length > 0 ? parts.join(' | ') : 'Details not available'
+  }
+
+  // Get a simple description of what changed
+  const getChangeDescription = (change) => {
+    if (change.change_type === 'create') {
+      const course = change.new_course
+      return course 
+        ? `Added ${course.short_code} to the timetable`
+        : 'Added a new class to the timetable'
+    }
+    
+    if (change.change_type === 'delete') {
+      const course = change.old_course
+      return course 
+        ? `Removed ${course.short_code} from the timetable`
+        : 'Removed a class from the timetable'
+    }
+    
+    if (change.change_type === 'update') {
+      const course = change.new_course || change.old_course
+      return course 
+        ? `Modified ${course.short_code} class details`
+        : 'Modified a class in the timetable'
+    }
+    
+    return 'Made a change to the timetable'
+  }
+
+  // Handle Publish Timetable
+  const handlePublishTimetable = async () => {
+    if (!selectedSection || timetableSlots.length === 0) {
+      toast.error('No timetable to publish')
+      return
+    }
+
+    // Check for unresolved conflicts
+    const conflictMessages = []
+    Object.entries(slotConflicts).forEach(([slotId, conflicts]) => {
+      if (conflicts.length > 0) {
+        const slot = timetableSlots.find(s => s.id === slotId)
+        if (slot) {
+          const course = slot.course_assignment?.course
+          const day = slot.day.charAt(0).toUpperCase() + slot.day.slice(1)
+          const timeRange = `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
+          conflictMessages.push({
+            course: course?.short_code || 'Unknown',
+            time: `${day} ${timeRange}`,
+            conflicts: conflicts
+          })
+        }
+      }
+    })
+
+    // If conflicts exist, show warning dialog
+    if (conflictMessages.length > 0) {
+      setPublishConflicts(conflictMessages)
+      setShowPublishWarning(true)
+      return
+    }
+
+    // No conflicts - proceed with publishing
+    await publishTimetable()
+  }
+
+  // Publish Timetable (with or without conflicts)
+  const publishTimetable = async () => {
+    setPublishing(true)
+    try {
+      // Update all slots in the section to set is_published = true
+      const { error } = await supabase
+        .from('timetable_slots')
+        .update({ is_published: true })
+        .eq('section_id', selectedSection)
+
+      if (error) throw error
+
+      // Log publish event to audit trail
+      await logPublishEvent('publish')
+
+      // Refresh timetable to show updated state
+      await fetchTimetable()
+
+      // Show success message
+      toast.success('Timetable published successfully')
+
+      // Close warning dialog if it was open
+      setShowPublishWarning(false)
+      setPublishConflicts([])
+    } catch (err) {
+      console.error('publishTimetable error:', err)
+      toast.error(`Failed to publish timetable: ${err.message}`)
+    } finally {
+      setPublishing(false)
+    }
+  }
+
+  // Handle Unpublish Timetable
+  const handleUnpublishTimetable = async () => {
+    if (!selectedSection) {
+      toast.error('No timetable to unpublish')
+      return
+    }
+
+    setPublishing(true)
+    try {
+      // Update all slots in the section to set is_published = false
+      const { error } = await supabase
+        .from('timetable_slots')
+        .update({ is_published: false })
+        .eq('section_id', selectedSection)
+
+      if (error) throw error
+
+      // Log unpublish event to audit trail
+      await logPublishEvent('unpublish')
+
+      // Refresh timetable to show updated state
+      await fetchTimetable()
+
+      // Show success message
+      toast.success('Timetable unpublished. You can now make changes')
+    } catch (err) {
+      console.error('handleUnpublishTimetable error:', err)
+      toast.error(`Failed to unpublish timetable: ${err.message}`)
+    } finally {
+      setPublishing(false)
+    }
+  }
+
+  // Log publish/unpublish events to audit trail
+  const logPublishEvent = async (eventType) => {
+    try {
+      // Get section name for logging
+      const { data: section } = await supabase
+        .from('sections')
+        .select('name')
+        .eq('id', selectedSection)
+        .single()
+
+      const logData = {
+        timetable_slot_id: null, // Publish/unpublish affects all slots, not a specific one
+        change_type: eventType, // 'publish' or 'unpublish'
+        old_values: null,
+        new_values: {
+          section_id: selectedSection,
+          section_name: section?.name || 'Unknown',
+          slot_count: timetableSlots.length,
+          action: eventType
+        },
+        changed_by: profile?.id,
+        status: 'approved'
+      }
+
+      const { error } = await supabase
+        .from('timetable_changes')
+        .insert([logData])
+
+      if (error) {
+        console.error('Audit logging error:', error)
+      }
+    } catch (err) {
+      console.error('Failed to log publish event:', err)
+    }
+  }
+
   // Validate all displayed slots for conflict highlighting
   const validateAllSlots = async () => {
     if (!timetableSlots || timetableSlots.length === 0) {
@@ -1286,7 +1663,7 @@ const TimetablePage = () => {
             <>
               {/* Toolbar with Heatmap Toggle */}
               <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 mb-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between flex-wrap gap-3">
                   <div className="flex items-center space-x-2">
                     <button
                       onClick={() => setShowHeatmap(!showHeatmap)}
@@ -1314,6 +1691,38 @@ const TimetablePage = () => {
                         </div>
                       </div>
                     )}
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    {/* Publish/Unpublish Button */}
+                    {isPublished ? (
+                      <button
+                        onClick={handleUnpublishTimetable}
+                        className="flex items-center space-x-2 px-4 py-2 bg-orange-600 text-white hover:bg-orange-700 rounded-lg font-medium text-sm transition-colors"
+                        disabled={timetableSlots.length === 0 || publishing}
+                      >
+                        <XCircle className="w-4 h-4" />
+                        <span>{publishing ? 'Unpublishing...' : 'Unpublish Timetable'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        onClick={handlePublishTimetable}
+                        className="flex items-center space-x-2 px-4 py-2 bg-green-600 text-white hover:bg-green-700 rounded-lg font-medium text-sm transition-colors"
+                        disabled={timetableSlots.length === 0 || publishing}
+                      >
+                        <CheckCircle className="w-4 h-4" />
+                        <span>{publishing ? 'Publishing...' : 'Publish Timetable'}</span>
+                      </button>
+                    )}
+                    
+                    {/* View History Button */}
+                    <button
+                      onClick={handleViewHistory}
+                      className="flex items-center space-x-2 px-4 py-2 bg-gray-100 text-gray-700 hover:bg-gray-200 rounded-lg font-medium text-sm transition-colors"
+                      disabled={timetableSlots.length === 0}
+                    >
+                      <History className="w-4 h-4" />
+                      <span>View History</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1353,6 +1762,25 @@ const TimetablePage = () => {
                             return null
                           }
 
+                          // HEATMAP VIEW
+                          if (showHeatmap) {
+                            const key = `${day}-${slot.n}`
+                            const conflictCount = heatmapData[key] || 0
+                            const colorClass = getHeatmapColorClass(conflictCount)
+
+                            return (
+                              <td 
+                                key={slot.n} 
+                                className={`px-2 py-2 border-r border-gray-200 min-h-[60px] text-center ${colorClass}`}
+                              >
+                                <div className="flex items-center justify-center h-full min-h-[60px]">
+                                  <span className="text-lg font-semibold">{conflictCount}</span>
+                                </div>
+                              </td>
+                            )
+                          }
+
+                          // NORMAL VIEW
                           // Check if there's a slot for this cell
                           const slotData = getSlotForCell(day, slot.n)
                           
@@ -1407,6 +1835,7 @@ const TimetablePage = () => {
                 </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -1710,6 +2139,208 @@ const TimetablePage = () => {
                   disabled={submitting}
                 >
                   {submitting ? 'Deleting...' : 'Delete'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Change History Modal */}
+      {showHistoryModal && (
+        <div className="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-4xl max-h-[80vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+              <div className="flex items-center space-x-2">
+                <History className="w-5 h-5 text-gray-700" />
+                <h3 className="text-lg font-semibold text-gray-900">Change History</h3>
+              </div>
+              <button 
+                onClick={() => setShowHistoryModal(false)} 
+                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto px-6 py-4">
+              {loadingHistory ? (
+                <div className="flex items-center justify-center h-48">
+                  <LoadingSpinner size="lg" />
+                </div>
+              ) : changeHistory.length === 0 ? (
+                <div className="text-center py-12">
+                  <History className="w-12 h-12 text-gray-300 mx-auto mb-3" />
+                  <p className="text-gray-600 font-medium">No change history found</p>
+                  <p className="text-sm text-gray-400 mt-1">
+                    Changes will appear here once you create, update, or delete slots
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {changeHistory.map((change) => (
+                    <div key={change.id} className="bg-white rounded-lg p-4 border-2 border-gray-200 hover:border-gray-300 transition-colors">
+                      {/* Header with action and time */}
+                      <div className="flex items-start justify-between mb-3">
+                        <div>
+                          <h4 className="font-semibold text-gray-900 text-base mb-1">
+                            {getChangeDescription(change)}
+                          </h4>
+                          <p className="text-sm text-gray-600">
+                            by {change.users?.title_prefix} {change.users?.full_name || 'Unknown'}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <span className={`inline-block px-2 py-1 rounded text-xs font-semibold mb-1 ${
+                            change.change_type === 'create' 
+                              ? 'bg-green-100 text-green-800' 
+                              : change.change_type === 'update'
+                              ? 'bg-blue-100 text-blue-800'
+                              : 'bg-red-100 text-red-800'
+                          }`}>
+                            {change.change_type === 'create' ? 'ADDED' : change.change_type === 'update' ? 'MODIFIED' : 'REMOVED'}
+                          </span>
+                          <p className="text-xs text-gray-500 mt-1">
+                            {new Date(change.created_at).toLocaleString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                              hour12: true
+                            })}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Change details */}
+                      <div className="bg-gray-50 rounded p-3 text-sm">
+                        {change.change_type === 'create' && (
+                          <div>
+                            <p className="text-gray-700 leading-relaxed">
+                              {formatChangeData(change, false)}
+                            </p>
+                          </div>
+                        )}
+
+                        {change.change_type === 'update' && (
+                          <div className="space-y-2">
+                            <div>
+                              <span className="font-medium text-gray-700">Before:</span>
+                              <p className="text-gray-600 mt-1 leading-relaxed">
+                                {formatChangeData(change, true)}
+                              </p>
+                            </div>
+                            <div className="border-t border-gray-200 pt-2">
+                              <span className="font-medium text-gray-700">After:</span>
+                              <p className="text-gray-600 mt-1 leading-relaxed">
+                                {formatChangeData(change, false)}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        {change.change_type === 'delete' && (
+                          <div>
+                            <p className="text-gray-700 leading-relaxed">
+                              {formatChangeData(change, true)}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-4 border-t border-gray-200">
+              <button 
+                onClick={() => setShowHistoryModal(false)} 
+                className="w-full btn-secondary"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Publish Warning Dialog */}
+      {showPublishWarning && (
+        <div className="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[80vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+              <div className="flex items-center space-x-2">
+                <div className="w-10 h-10 bg-yellow-100 rounded-full flex items-center justify-center">
+                  <svg className="w-6 h-6 text-yellow-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                  </svg>
+                </div>
+                <h3 className="text-lg font-semibold text-gray-900">Conflicts Detected</h3>
+              </div>
+              <button 
+                onClick={() => setShowPublishWarning(false)} 
+                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto px-6 py-4">
+              <p className="text-gray-700 mb-4">
+                The timetable has <span className="font-semibold text-red-600">{publishConflicts.length} slot(s) with conflicts</span>. 
+                Publishing with conflicts may cause scheduling issues. Do you want to proceed anyway?
+              </p>
+
+              <div className="space-y-3">
+                {publishConflicts.map((conflict, index) => (
+                  <div key={index} className="bg-red-50 border border-red-200 rounded-lg p-4">
+                    <div className="flex items-start space-x-3">
+                      <div className="flex-shrink-0">
+                        <div className="w-8 h-8 bg-red-100 rounded-full flex items-center justify-center">
+                          <span className="text-red-600 font-semibold text-sm">{index + 1}</span>
+                        </div>
+                      </div>
+                      <div className="flex-1">
+                        <h4 className="font-semibold text-red-900 mb-1">
+                          {conflict.course} - {conflict.time}
+                        </h4>
+                        <ul className="space-y-1">
+                          {conflict.conflicts.map((msg, idx) => (
+                            <li key={idx} className="text-sm text-red-700">
+                              • {msg}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-4 border-t border-gray-200">
+              <div className="flex space-x-3">
+                <button 
+                  onClick={() => setShowPublishWarning(false)} 
+                  className="flex-1 btn-secondary"
+                  disabled={publishing}
+                >
+                  Cancel
+                </button>
+                <button 
+                  onClick={publishTimetable} 
+                  className="flex-1 bg-yellow-600 text-white px-4 py-2 rounded-lg hover:bg-yellow-700 transition-colors font-medium text-sm"
+                  disabled={publishing}
+                >
+                  {publishing ? 'Publishing...' : 'Publish Anyway'}
                 </button>
               </div>
             </div>
