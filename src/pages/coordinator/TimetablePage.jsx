@@ -1304,13 +1304,22 @@ const TimetablePage = () => {
     const teacher = isOld ? change.old_teacher : change.new_teacher
     const room = isOld ? change.old_room : change.new_room
 
-    if (!values) return 'N/A'
+    if (!values) return 'No details available'
 
     const parts = []
     
-    // Course name
+    // Course name (most important - show first)
     if (course) {
-      parts.push(`${course.short_code} - ${course.name}`)
+      parts.push(`Course: ${course.short_code} (${course.name})`)
+    }
+    
+    // Day and time (second most important)
+    if (values.day) {
+      const dayName = values.day.charAt(0).toUpperCase() + values.day.slice(1)
+      const timeSlot = values.start_slot && values.end_slot 
+        ? `${SLOTS[values.start_slot - 1]?.label} to ${SLOTS[values.end_slot - 1]?.label}`
+        : `Slot ${values.start_slot} to ${values.end_slot}`
+      parts.push(`Time: ${dayName}, ${timeSlot}`)
     }
     
     // Teacher name
@@ -1323,16 +1332,7 @@ const TimetablePage = () => {
       parts.push(`Room: ${room.room_number}`)
     }
     
-    // Day and time
-    if (values.day) {
-      const dayName = values.day.charAt(0).toUpperCase() + values.day.slice(1)
-      const timeSlot = values.start_slot && values.end_slot 
-        ? `${SLOTS[values.start_slot - 1]?.label} - ${SLOTS[values.end_slot - 1]?.label}`
-        : `Slot ${values.start_slot}-${values.end_slot}`
-      parts.push(`${dayName}, ${timeSlot}`)
-    }
-    
-    return parts.length > 0 ? parts.join(' | ') : 'Details not available'
+    return parts.length > 0 ? parts.join('\n') : 'Details not available'
   }
 
   // Get a simple description of what changed
@@ -2218,35 +2218,39 @@ const TimetablePage = () => {
                       {/* Change details */}
                       <div className="bg-gray-50 rounded p-3 text-sm">
                         {change.change_type === 'create' && (
-                          <div>
-                            <p className="text-gray-700 leading-relaxed">
-                              {formatChangeData(change, false)}
-                            </p>
+                          <div className="space-y-1">
+                            {formatChangeData(change, false).split('\n').map((line, idx) => (
+                              <p key={idx} className="text-gray-700">{line}</p>
+                            ))}
                           </div>
                         )}
 
                         {change.change_type === 'update' && (
-                          <div className="space-y-2">
+                          <div className="space-y-3">
                             <div>
-                              <span className="font-medium text-gray-700">Before:</span>
-                              <p className="text-gray-600 mt-1 leading-relaxed">
-                                {formatChangeData(change, true)}
-                              </p>
+                              <span className="font-medium text-gray-700 block mb-1">Before:</span>
+                              <div className="space-y-1 pl-3">
+                                {formatChangeData(change, true).split('\n').map((line, idx) => (
+                                  <p key={idx} className="text-gray-600">{line}</p>
+                                ))}
+                              </div>
                             </div>
                             <div className="border-t border-gray-200 pt-2">
-                              <span className="font-medium text-gray-700">After:</span>
-                              <p className="text-gray-600 mt-1 leading-relaxed">
-                                {formatChangeData(change, false)}
-                              </p>
+                              <span className="font-medium text-gray-700 block mb-1">After:</span>
+                              <div className="space-y-1 pl-3">
+                                {formatChangeData(change, false).split('\n').map((line, idx) => (
+                                  <p key={idx} className="text-gray-600">{line}</p>
+                                ))}
+                              </div>
                             </div>
                           </div>
                         )}
 
                         {change.change_type === 'delete' && (
-                          <div>
-                            <p className="text-gray-700 leading-relaxed">
-                              {formatChangeData(change, true)}
-                            </p>
+                          <div className="space-y-1">
+                            {formatChangeData(change, true).split('\n').map((line, idx) => (
+                              <p key={idx} className="text-gray-700">{line}</p>
+                            ))}
                           </div>
                         )}
                       </div>
