@@ -4,13 +4,8 @@
 -- Description: Initial data for testing and development
 -- ============================================
 
--- ============================================
--- IMPORTANT NOTES:
--- ============================================
--- 1. First Admin user must be created through Supabase Auth UI or signup
--- 2. After signup, get the user's UUID from auth.users table
--- 3. Then run this script, replacing 'YOUR_ADMIN_USER_ID' with actual UUID
--- 4. Or manually update the first user's role to 'admin' in the users table
+-- This file creates no users. The first admin is created by hand:
+-- see supabase/create-admin.sql.
 
 -- ============================================
 -- SEED DATA
@@ -22,23 +17,6 @@ VALUES
     ('11111111-1111-1111-1111-111111111111', 'Software Engineering', 'BSE', true),
     ('22222222-2222-2222-2222-222222222222', 'Computer Science', 'BCS', true)
 ON CONFLICT DO NOTHING;
-
--- ============================================
--- MANUAL STEP: Create First Admin User
--- ============================================
--- 1. Go to Supabase Dashboard → Authentication → Users
--- 2. Click "Add User" or use the signup form in your app
--- 3. Create user with:
---    Email: admin@unischeduler.com
---    Password: (your secure password)
--- 4. Copy the user's UUID
--- 5. Run the following UPDATE statement with the actual UUID:
-
--- UPDATE users 
--- SET role = 'admin', 
---     full_name = 'System Administrator',
---     is_active = true
--- WHERE id = 'PASTE_USER_UUID_HERE';
 
 -- ============================================
 -- Sample Rooms (for testing)
@@ -75,7 +53,7 @@ ON CONFLICT DO NOTHING;
 -- ============================================
 INSERT INTO semesters (name, start_date, end_date, is_active, department_id)
 VALUES 
-    ('Spring 2026', '2026-02-01', '2026-06-30', true, '11111111-1111-1111-1111-111111111111')
+    ('Fall 2026', '2026-09-01', '2027-01-31', true, '11111111-1111-1111-1111-111111111111')
 ON CONFLICT DO NOTHING;
 
 -- ============================================
@@ -83,10 +61,10 @@ ON CONFLICT DO NOTHING;
 -- ============================================
 INSERT INTO sections (name, semester_number, semester_id, department_id)
 VALUES 
-    ('BSE 4A', 4, (SELECT id FROM semesters WHERE name = 'Spring 2026' LIMIT 1), '11111111-1111-1111-1111-111111111111'),
-    ('BSE 4B', 4, (SELECT id FROM semesters WHERE name = 'Spring 2026' LIMIT 1), '11111111-1111-1111-1111-111111111111'),
-    ('BSE 6A', 6, (SELECT id FROM semesters WHERE name = 'Spring 2026' LIMIT 1), '11111111-1111-1111-1111-111111111111'),
-    ('BSE 6B', 6, (SELECT id FROM semesters WHERE name = 'Spring 2026' LIMIT 1), '11111111-1111-1111-1111-111111111111')
+    ('BSE 4A', 4, (SELECT id FROM semesters WHERE name = 'Fall 2026' LIMIT 1), '11111111-1111-1111-1111-111111111111'),
+    ('BSE 4B', 4, (SELECT id FROM semesters WHERE name = 'Fall 2026' LIMIT 1), '11111111-1111-1111-1111-111111111111'),
+    ('BSE 6A', 6, (SELECT id FROM semesters WHERE name = 'Fall 2026' LIMIT 1), '11111111-1111-1111-1111-111111111111'),
+    ('BSE 6B', 6, (SELECT id FROM semesters WHERE name = 'Fall 2026' LIMIT 1), '11111111-1111-1111-1111-111111111111')
 ON CONFLICT DO NOTHING;
 
 -- ============================================
@@ -95,7 +73,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO special_groups (name, type, student_count, source_semester, semester_id, department_id)
 VALUES 
     ('Prerequisite Group - DBS', 'prerequisite', 15, 3, 
-     (SELECT id FROM semesters WHERE name = 'Spring 2026' LIMIT 1), 
+     (SELECT id FROM semesters WHERE name = 'Fall 2026' LIMIT 1), 
      '11111111-1111-1111-1111-111111111111')
 ON CONFLICT DO NOTHING;
 
@@ -114,7 +92,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO missed_hours_config (department_id, semester_id, warning_threshold, alert_threshold, critical_threshold)
 VALUES 
     ('11111111-1111-1111-1111-111111111111', 
-     (SELECT id FROM semesters WHERE name = 'Spring 2026' LIMIT 1),
+     (SELECT id FROM semesters WHERE name = 'Fall 2026' LIMIT 1),
      2, 5, 8)
 ON CONFLICT DO NOTHING;
 
