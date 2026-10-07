@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Bell } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
@@ -6,6 +7,7 @@ import { formatDistanceToNow } from 'date-fns'
 
 const NotificationBell = () => {
   const { user } = useAuth()
+  const navigate = useNavigate()
   const [notifications, setNotifications] = useState([])
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
@@ -70,6 +72,15 @@ const NotificationBell = () => {
     )
   }
 
+  // Mark as read, then open the page the notification points to (if any)
+  const handleOpen = (n) => {
+    if (!n.is_read) markRead(n.id)
+    if (n.link) {
+      setOpen(false)
+      navigate(n.link)
+    }
+  }
+
   const typeIcon = (type) => {
     const icons = {
       timetable_published: '📅',
@@ -127,7 +138,7 @@ const NotificationBell = () => {
               notifications.map((n) => (
                 <div
                   key={n.id}
-                  onClick={() => markRead(n.id)}
+                  onClick={() => handleOpen(n)}
                   className={`px-4 py-3 cursor-pointer hover:bg-gray-50 transition-colors ${
                     !n.is_read ? 'bg-blue-50' : ''
                   }`}

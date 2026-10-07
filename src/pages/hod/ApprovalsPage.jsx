@@ -3,7 +3,7 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   UserCheck, UserX, Clock, CheckCircle,
-  Users, Mail, Building2, Search
+  Users, Mail, Search
 } from 'lucide-react'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import toast from 'react-hot-toast'
@@ -64,16 +64,17 @@ const ApprovalsPage = () => {
   }
 
   const handleReject = async (userId, userName) => {
-    if (!confirm(`Reject and deactivate ${userName}? They will not be able to login.`)) return
+    if (!confirm(`Reject ${userName}'s registration? Their account will be deleted.`)) return
     setProcessing(userId)
     try {
-      // Keep is_active = false (already false), just a no-op
-      // In a real system you might delete or flag the account
-      toast.success(`${userName}'s registration has been rejected.`)
-      // Remove from pending list locally
+      // Checked and carried out by the database (reject_user function)
+      const { error } = await supabase.rpc('reject_user', { target: userId })
+      if (error) throw error
       setPending(prev => prev.filter(u => u.id !== userId))
-    } catch {
-      toast.error('Failed to reject user')
+      toast.success(`${userName}'s registration rejected.`)
+    } catch (err) {
+      console.error('Reject error:', err)
+      toast.error(err.message || 'Failed to reject')
     } finally {
       setProcessing(null)
     }

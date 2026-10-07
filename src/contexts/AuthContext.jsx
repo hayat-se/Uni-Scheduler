@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 
 const AuthContext = createContext({})
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const context = useContext(AuthContext)
   if (!context) throw new Error('useAuth must be used within AuthProvider')
@@ -95,32 +96,6 @@ export const AuthProvider = ({ children }) => {
     return { data, error: null }
   }
 
-  const signUp = async (email, password, userData) => {
-    try {
-      const { data: authData, error: authError } = await supabase.auth.signUp({ email, password })
-      if (authError) throw authError
-      if (!authData.user) throw new Error('User creation failed')
-
-      const { error: profileError } = await supabase.from('users').insert([{
-        id: authData.user.id,
-        email,
-        full_name: userData.full_name,
-        title_prefix: userData.title_prefix,
-        role: 'teacher',
-        department_id: userData.department_id,
-        is_active: false,
-      }])
-      if (profileError) throw profileError
-
-      await supabase.auth.signOut()
-      toast.success('Registration successful! Please wait for admin approval.')
-      return { data: authData, error: null }
-    } catch (error) {
-      toast.error(error.message || 'Failed to sign up')
-      return { data: null, error }
-    }
-  }
-
   const signOut = async () => {
     await supabase.auth.signOut()
     setUser(null)
@@ -146,7 +121,6 @@ export const AuthProvider = ({ children }) => {
       profile,
       loading,
       signIn,
-      signUp,
       signOut,
       updateProfile,
       isAdmin:       profile?.role === 'admin',

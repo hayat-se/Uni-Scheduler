@@ -50,11 +50,20 @@ const CoordinatorApprovalsPage = () => {
   }
 
   const handleReject = async (userId, name) => {
-    if (!confirm(`Reject ${name}'s registration?`)) return
+    if (!confirm(`Reject ${name}'s registration? Their account will be deleted.`)) return
     setProcessing(userId)
-    setPending(prev => prev.filter(u => u.id !== userId))
-    toast.success(`${name}'s registration rejected.`)
-    setProcessing(null)
+    try {
+      // Checked and carried out by the database (reject_user function)
+      const { error } = await supabase.rpc('reject_user', { target: userId })
+      if (error) throw error
+      setPending(prev => prev.filter(u => u.id !== userId))
+      toast.success(`${name}'s registration rejected.`)
+    } catch (err) {
+      console.error('Reject error:', err)
+      toast.error(err.message || 'Failed to reject')
+    } finally {
+      setProcessing(null)
+    }
   }
 
   const handleDeactivate = async (userId, name) => {

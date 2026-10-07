@@ -101,29 +101,33 @@ const RegisterPage = () => {
 
     setLoading(true)
     try {
-      // 1. Create auth user
+      // 1. Create auth user. The profile row is created by the database
+      //    (handle_new_user trigger) from this metadata, always inactive.
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email: formData.email,
         password: formData.password,
+        options: {
+          data: {
+            full_name: formData.full_name,
+            title_prefix: formData.title_prefix,
+            role: roleKey,
+            department_id: formData.department_id,
+          },
+        },
       })
-      if (authError) throw authError
+      if (authError) {
+        if (/database error/i.test(authError.message)) {
+          throw new Error('Registration was rejected. Check the selected department and try again.')
+        }
+        throw authError
+      }
       if (!authData.user) throw new Error('User creation failed')
+      // With email confirmation on, Supabase reports an existing email this way
+      if (authData.user.identities?.length === 0) {
+        throw new Error('This email is already registered. Try signing in instead.')
+      }
 
-      // 2. Insert profile — is_active = false (needs approval)
-      const { error: profileError } = await supabase
-        .from('users')
-        .insert([{
-          id: authData.user.id,
-          email: formData.email,
-          full_name: formData.full_name,
-          title_prefix: formData.title_prefix,
-          role: roleKey,
-          department_id: formData.department_id,
-          is_active: false, // Needs approval
-        }])
-      if (profileError) throw profileError
-
-      // 3. Sign out immediately — they need approval first
+      // 2. Sign out immediately — they need approval first
       await supabase.auth.signOut()
 
       toast.success('Registration submitted! Waiting for approval.')

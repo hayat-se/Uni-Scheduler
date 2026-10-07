@@ -287,7 +287,7 @@ const CourseAssignmentPage = () => {
         <div className="bg-white rounded-xl border border-gray-200 p-12 text-center">
           <BookOpen className="w-12 h-12 text-gray-300 mx-auto mb-3" />
           <p className="text-gray-500">No course assignments yet</p>
-          <p className="text-sm text-gray-400 mt-1">Click "Assign Course" to get started</p>
+          <p className="text-sm text-gray-400 mt-1">Click &quot;Assign Course&quot; to get started</p>
         </div>
       ) : (
         <>

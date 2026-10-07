@@ -108,13 +108,17 @@ const AdminApprovalsPage = () => {
   }
 
   const handleReject = async (userId, userName) => {
-    if (!confirm(`Reject ${userName}'s registration?`)) return
+    if (!confirm(`Reject ${userName}'s registration? Their account will be deleted.`)) return
     setProcessing(userId)
     try {
+      // Checked and carried out by the database (reject_user function)
+      const { error } = await supabase.rpc('reject_user', { target: userId })
+      if (error) throw error
       setPending(prev => prev.filter(u => u.id !== userId))
       toast.success(`${userName}'s registration rejected.`)
-    } catch {
-      toast.error('Failed to reject')
+    } catch (err) {
+      console.error('Reject error:', err)
+      toast.error(err.message || 'Failed to reject')
     } finally {
       setProcessing(null)
     }

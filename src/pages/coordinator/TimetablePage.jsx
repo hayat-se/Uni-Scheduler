@@ -349,6 +349,12 @@ const TimetablePage = () => {
       return
     }
 
+    // A published timetable is read-only
+    if (isPublished) {
+      toast.error('This timetable is published. Unpublish it to make changes.')
+      return
+    }
+
     // Check if there's already a slot here
     const existingSlot = getSlotForCell(day, slotNum)
     if (existingSlot) {
@@ -1181,6 +1187,7 @@ const TimetablePage = () => {
       // Don't block the main operation - run asynchronously
       const logData = {
         timetable_slot_id: slotId,
+        section_id: selectedSection,
         change_type: changeType,
         old_values: oldValues,
         new_values: newValues,
@@ -1212,14 +1219,7 @@ const TimetablePage = () => {
 
     setLoadingHistory(true)
     try {
-      // First, check if we have any slots to query
-      if (timetableSlots.length === 0) {
-        setChangeHistory([])
-        setLoadingHistory(false)
-        return
-      }
-
-      // Fetch all changes for slots in the selected section
+      // Fetch all changes for the selected section
       const { data: changes, error } = await supabase
         .from('timetable_changes')
         .select(`
@@ -1233,7 +1233,7 @@ const TimetablePage = () => {
           timetable_slot_id,
           users:changed_by (full_name, title_prefix)
         `)
-        .in('timetable_slot_id', timetableSlots.map(s => s.id))
+        .eq('section_id', selectedSection)
         .order('created_at', { ascending: false })
         .limit(50) // Show last 50 changes
 
@@ -1247,7 +1247,7 @@ const TimetablePage = () => {
         if (change.old_values?.course_assignment_id) {
           const { data: oldAssignment } = await supabase
             .from('course_assignments')
-            .select('courses(name, short_code), users(full_name, title_prefix)')
+            .select('courses(name, short_code), users!course_assignments_teacher_id_fkey(full_name, title_prefix)')
             .eq('id', change.old_values.course_assignment_id)
             .single()
           enriched.old_course = oldAssignment?.courses
@@ -1267,7 +1267,7 @@ const TimetablePage = () => {
         if (change.new_values?.course_assignment_id) {
           const { data: newAssignment } = await supabase
             .from('course_assignments')
-            .select('courses(name, short_code), users(full_name, title_prefix)')
+            .select('courses(name, short_code), users!course_assignments_teacher_id_fkey(full_name, title_prefix)')
             .eq('id', change.new_values.course_assignment_id)
             .single()
           enriched.new_course = newAssignment?.courses
@@ -1362,8 +1362,31 @@ const TimetablePage = () => {
         : 'Modified a class in the timetable'
     }
     
+    const count = change.new_values?.slot_count ?? change.old_values?.slot_count
+    const classes = count != null ? `${count} class${count === 1 ? '' : 'es'}` : 'all classes'
+
+    if (change.change_type === 'publish') return `Published the timetable (${classes})`
+    if (change.change_type === 'unpublish') return `Unpublished the timetable (${classes})`
+    if (change.change_type === 'bulk_delete') return `Cleared the timetable (${classes} removed)`
+    if (change.change_type === 'auto_generate') return `Auto-generated the timetable (${classes})`
+    if (change.change_type === 'duplicate') return `Copied the timetable from another section (${classes})`
+
     return 'Made a change to the timetable'
   }
+
+  // Badge label and colour for each kind of history entry
+  const CHANGE_BADGES = {
+    create:        { label: 'ADDED',       className: 'bg-green-100 text-green-800' },
+    update:        { label: 'MODIFIED',    className: 'bg-blue-100 text-blue-800' },
+    delete:        { label: 'REMOVED',     className: 'bg-red-100 text-red-800' },
+    publish:       { label: 'PUBLISHED',   className: 'bg-green-100 text-green-800' },
+    unpublish:     { label: 'UNPUBLISHED', className: 'bg-orange-100 text-orange-800' },
+    bulk_delete:   { label: 'CLEARED',     className: 'bg-red-100 text-red-800' },
+    auto_generate: { label: 'GENERATED',   className: 'bg-purple-100 text-purple-800' },
+    duplicate:     { label: 'COPIED',      className: 'bg-blue-100 text-blue-800' },
+  }
+  const getChangeBadge = (changeType) =>
+    CHANGE_BADGES[changeType] || { label: 'CHANGED', className: 'bg-gray-100 text-gray-800' }
 
   // Handle Publish Timetable
   const handlePublishTimetable = async () => {
@@ -1485,6 +1508,7 @@ const TimetablePage = () => {
 
       const logData = {
         timetable_slot_id: null, // Publish/unpublish affects all slots, not a specific one
+        section_id: selectedSection,
         change_type: eventType, // 'publish' or 'unpublish'
         old_values: null,
         new_values: {
@@ -1537,15 +1561,17 @@ const TimetablePage = () => {
         .select('id')
         .eq('department_id', profile.department_id)
         .eq('role', 'hod')
-        .single()
+        .eq('is_active', true)
+        .maybeSingle()
 
       if (hodError && hodError.code !== 'PGRST116') {
         // PGRST116 is "no rows returned" - it's okay if there's no HOD
         console.error('HOD query error:', hodError)
       }
 
-      // Create notification message
-      const message = `Timetable published for ${sectionName} - ${semesterName}`
+      // Notification text
+      const title = 'Timetable published'
+      const body = `${sectionName} - ${semesterName}`
 
       // Prepare notifications array
       const notifications = []
@@ -1554,12 +1580,13 @@ const TimetablePage = () => {
       if (teacherIds.length > 0) {
         teacherIds.forEach(teacherId => {
           notifications.push({
-            user_id: teacherId,
+            recipient_id: teacherId,
             type: 'timetable_published',
-            message: message,
-            link: `/teacher/timetable?section=${selectedSection}`,
-            is_read: false,
-            created_at: new Date().toISOString()
+            title,
+            body,
+            link: '/teacher/timetable',
+            reference_id: selectedSection,
+            reference_type: 'section'
           })
         })
       }
@@ -1567,12 +1594,13 @@ const TimetablePage = () => {
       // Add notification for HOD (link to HOD timetable view)
       if (hod?.id) {
         notifications.push({
-          user_id: hod.id,
+          recipient_id: hod.id,
           type: 'timetable_published',
-          message: message,
+          title,
+          body,
           link: `/hod/timetable?section=${selectedSection}`,
-          is_read: false,
-          created_at: new Date().toISOString()
+          reference_id: selectedSection,
+          reference_type: 'section'
         })
       }
 
@@ -1605,6 +1633,11 @@ const TimetablePage = () => {
   const handleClearAllSlots = () => {
     if (!selectedSection || timetableSlots.length === 0) {
       toast.error('No slots to clear')
+      return
+    }
+
+    if (isPublished) {
+      toast.error('This timetable is published. Unpublish it to make changes.')
       return
     }
 
@@ -1655,6 +1688,7 @@ const TimetablePage = () => {
 
       const logData = {
         timetable_slot_id: null,
+        section_id: selectedSection,
         change_type: 'bulk_delete',
         old_values: {
           section_id: selectedSection,
@@ -1897,8 +1931,8 @@ const TimetablePage = () => {
                     {/* Clear All Slots Button */}
                     <button
                       onClick={handleClearAllSlots}
-                      className="flex items-center space-x-2 px-4 py-2 bg-red-100 text-red-700 hover:bg-red-200 rounded-lg font-medium text-sm transition-colors"
-                      disabled={timetableSlots.length === 0}
+                      className="flex items-center space-x-2 px-4 py-2 bg-red-100 text-red-700 hover:bg-red-200 rounded-lg font-medium text-sm transition-colors disabled:opacity-50"
+                      disabled={timetableSlots.length === 0 || isPublished}
                     >
                       <Trash2 className="w-4 h-4" />
                       <span>Clear All</span>
@@ -1908,7 +1942,6 @@ const TimetablePage = () => {
                     <button
                       onClick={handleViewHistory}
                       className="flex items-center space-x-2 px-4 py-2 bg-gray-100 text-gray-700 hover:bg-gray-200 rounded-lg font-medium text-sm transition-colors"
-                      disabled={timetableSlots.length === 0}
                     >
                       <History className="w-4 h-4" />
                       <span>View History</span>
@@ -1916,6 +1949,13 @@ const TimetablePage = () => {
                   </div>
                 </div>
               </div>
+
+              {isPublished && (
+                <div className="flex items-center space-x-2 bg-green-50 border border-green-200 text-green-800 rounded-xl px-4 py-3 mb-4 text-sm">
+                  <CheckCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>This timetable is published and read-only. Unpublish it to make changes.</span>
+                </div>
+              )}
 
               <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
@@ -2383,14 +2423,8 @@ const TimetablePage = () => {
                           </p>
                         </div>
                         <div className="text-right">
-                          <span className={`inline-block px-2 py-1 rounded text-xs font-semibold mb-1 ${
-                            change.change_type === 'create' 
-                              ? 'bg-green-100 text-green-800' 
-                              : change.change_type === 'update'
-                              ? 'bg-blue-100 text-blue-800'
-                              : 'bg-red-100 text-red-800'
-                          }`}>
-                            {change.change_type === 'create' ? 'ADDED' : change.change_type === 'update' ? 'MODIFIED' : 'REMOVED'}
+                          <span className={`inline-block px-2 py-1 rounded text-xs font-semibold mb-1 ${getChangeBadge(change.change_type).className}`}>
+                            {getChangeBadge(change.change_type).label}
                           </span>
                           <p className="text-xs text-gray-500 mt-1">
                             {new Date(change.created_at).toLocaleString('en-US', {
@@ -2405,7 +2439,8 @@ const TimetablePage = () => {
                         </div>
                       </div>
 
-                      {/* Change details */}
+                      {/* Change details (section-wide events have none) */}
+                      {['create', 'update', 'delete'].includes(change.change_type) && (
                       <div className="bg-gray-50 rounded p-3 text-sm">
                         {change.change_type === 'create' && (
                           <div className="space-y-1">
@@ -2444,6 +2479,7 @@ const TimetablePage = () => {
                           </div>
                         )}
                       </div>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -10,6 +10,13 @@ const roleHome = {
   teacher: '/teacher',
 }
 
+// Who activates a new account of each role
+const approverFor = {
+  hod: 'the system Admin',
+  coordinator: 'your Head of Department',
+  teacher: 'your department Coordinator',
+}
+
 const ProtectedRoute = ({ allowedRoles = [] }) => {
   const { user, profile, loading } = useAuth()
   const [timedOut, setTimedOut] = useState(false)
@@ -46,7 +53,7 @@ const ProtectedRoute = ({ allowedRoles = [] }) => {
           </div>
           <h2 className="text-xl font-bold text-gray-900 mb-2">Account Pending</h2>
           <p className="text-gray-500 text-sm mb-6">
-            Your account is awaiting admin approval.
+            Your account is awaiting approval by {approverFor[profile.role] || 'an administrator'}.
           </p>
           <button
             onClick={async () => {
