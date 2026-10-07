@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { CalendarDays, X, History, CheckCircle, XCircle } from 'lucide-react'
+import { CalendarDays, X, History, CheckCircle, XCircle, Trash2 } from 'lucide-react'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import toast from 'react-hot-toast'
 
@@ -77,6 +77,10 @@ const TimetablePage = () => {
   const [publishConflicts, setPublishConflicts] = useState([])
   const [publishing, setPublishing] = useState(false)
   const [isPublished, setIsPublished] = useState(false)
+
+  // Clear All Slots state
+  const [showClearConfirm, setShowClearConfirm] = useState(false)
+  const [clearing, setClearing] = useState(false)
 
   // Fetch semesters on component mount
   useEffect(() => {
@@ -1412,11 +1416,18 @@ const TimetablePage = () => {
       // Log publish event to audit trail
       await logPublishEvent('publish')
 
+      // Send notifications to teachers and HOD (non-blocking)
+      const notificationCount = await sendPublishNotifications()
+
       // Refresh timetable to show updated state
       await fetchTimetable()
 
-      // Show success message
-      toast.success('Timetable published successfully')
+      // Show success message with notification count
+      if (notificationCount > 0) {
+        toast.success(`Timetable published successfully. ${notificationCount} notification(s) sent.`)
+      } else {
+        toast.success('Timetable published successfully')
+      }
 
       // Close warning dialog if it was open
       setShowPublishWarning(false)
@@ -1495,6 +1506,175 @@ const TimetablePage = () => {
       }
     } catch (err) {
       console.error('Failed to log publish event:', err)
+    }
+  }
+
+  // Send notifications to teachers and HOD when timetable is published
+  const sendPublishNotifications = async () => {
+    try {
+      // Get section and semester information
+      const { data: section, error: sectionError } = await supabase
+        .from('sections')
+        .select('name, semester_id, semesters(name)')
+        .eq('id', selectedSection)
+        .single()
+
+      if (sectionError) throw sectionError
+
+      const sectionName = section?.name || 'Unknown Section'
+      const semesterName = section?.semesters?.name || 'Unknown Semester'
+
+      // Get all unique teachers assigned to courses in this timetable
+      const teacherIds = [...new Set(
+        timetableSlots
+          .map(slot => slot.course_assignment?.teacher_id)
+          .filter(Boolean)
+      )]
+
+      // Get HOD of the department
+      const { data: hod, error: hodError } = await supabase
+        .from('users')
+        .select('id')
+        .eq('department_id', profile.department_id)
+        .eq('role', 'hod')
+        .single()
+
+      if (hodError && hodError.code !== 'PGRST116') {
+        // PGRST116 is "no rows returned" - it's okay if there's no HOD
+        console.error('HOD query error:', hodError)
+      }
+
+      // Create notification message
+      const message = `Timetable published for ${sectionName} - ${semesterName}`
+
+      // Prepare notifications array
+      const notifications = []
+
+      // Add notifications for teachers (link to teacher timetable view)
+      if (teacherIds.length > 0) {
+        teacherIds.forEach(teacherId => {
+          notifications.push({
+            user_id: teacherId,
+            type: 'timetable_published',
+            message: message,
+            link: `/teacher/timetable?section=${selectedSection}`,
+            is_read: false,
+            created_at: new Date().toISOString()
+          })
+        })
+      }
+
+      // Add notification for HOD (link to HOD timetable view)
+      if (hod?.id) {
+        notifications.push({
+          user_id: hod.id,
+          type: 'timetable_published',
+          message: message,
+          link: `/hod/timetable?section=${selectedSection}`,
+          is_read: false,
+          created_at: new Date().toISOString()
+        })
+      }
+
+      if (notifications.length === 0) {
+        console.log('No recipients found for notifications')
+        return 0
+      }
+
+      // Insert notification records
+      const { error: notificationError } = await supabase
+        .from('notifications')
+        .insert(notifications)
+
+      if (notificationError) {
+        // Log error but don't block publish operation
+        console.error('Notification insert error:', notificationError)
+        return 0
+      }
+
+      console.log(`Sent ${notifications.length} notification(s) for timetable publish`)
+      return notifications.length
+    } catch (err) {
+      // Gracefully handle notification errors without blocking publish
+      console.error('Failed to send publish notifications:', err)
+      return 0
+    }
+  }
+
+  // Handle Clear All Slots
+  const handleClearAllSlots = () => {
+    if (!selectedSection || timetableSlots.length === 0) {
+      toast.error('No slots to clear')
+      return
+    }
+
+    setShowClearConfirm(true)
+  }
+
+  // Clear all slots for the selected section
+  const clearAllSlots = async () => {
+    setClearing(true)
+    try {
+      const slotCount = timetableSlots.length
+
+      // Log BEFORE deleting to avoid foreign key constraint issues
+      await logBulkDeletionEvent(slotCount)
+
+      // Delete all timetable_slots for the selected section
+      const { error } = await supabase
+        .from('timetable_slots')
+        .delete()
+        .eq('section_id', selectedSection)
+
+      if (error) throw error
+
+      // Refresh timetable to show empty grid
+      await fetchTimetable()
+
+      // Show success message
+      toast.success(`Successfully cleared ${slotCount} slot(s) from the timetable`)
+
+      // Close confirmation dialog
+      setShowClearConfirm(false)
+    } catch (err) {
+      console.error('clearAllSlots error:', err)
+      toast.error(`Failed to clear slots: ${err.message}`)
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  // Log bulk deletion event to audit trail
+  const logBulkDeletionEvent = async (slotCount) => {
+    try {
+      const { data: section } = await supabase
+        .from('sections')
+        .select('name')
+        .eq('id', selectedSection)
+        .single()
+
+      const logData = {
+        timetable_slot_id: null,
+        change_type: 'bulk_delete',
+        old_values: {
+          section_id: selectedSection,
+          section_name: section?.name || 'Unknown',
+          slot_count: slotCount
+        },
+        new_values: null,
+        changed_by: profile?.id,
+        status: 'approved'
+      }
+
+      const { error } = await supabase
+        .from('timetable_changes')
+        .insert([logData])
+
+      if (error) {
+        console.error('Bulk deletion logging error:', error)
+      }
+    } catch (err) {
+      console.error('Failed to log bulk deletion event:', err)
     }
   }
 
@@ -1713,6 +1893,16 @@ const TimetablePage = () => {
                         <span>{publishing ? 'Publishing...' : 'Publish Timetable'}</span>
                       </button>
                     )}
+                    
+                    {/* Clear All Slots Button */}
+                    <button
+                      onClick={handleClearAllSlots}
+                      className="flex items-center space-x-2 px-4 py-2 bg-red-100 text-red-700 hover:bg-red-200 rounded-lg font-medium text-sm transition-colors"
+                      disabled={timetableSlots.length === 0}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Clear All</span>
+                    </button>
                     
                     {/* View History Button */}
                     <button
@@ -2345,6 +2535,69 @@ const TimetablePage = () => {
                   disabled={publishing}
                 >
                   {publishing ? 'Publishing...' : 'Publish Anyway'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clear All Slots Confirmation Dialog */}
+      {showClearConfirm && (
+        <div className="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+              <div className="flex items-center space-x-2">
+                <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
+                  <Trash2 className="w-5 h-5 text-red-600" />
+                </div>
+                <h3 className="text-lg font-semibold text-gray-900">Clear All Slots</h3>
+              </div>
+              <button 
+                onClick={() => setShowClearConfirm(false)} 
+                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
+                disabled={clearing}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="px-6 py-4">
+              <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
+                <div className="flex items-start space-x-3">
+                  <svg className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                  </svg>
+                  <div className="text-sm text-red-800">
+                    <p className="font-semibold mb-1">Warning: This action cannot be undone!</p>
+                    <p>You are about to delete <strong>all {timetableSlots.length} slot(s)</strong> from this timetable.</p>
+                  </div>
+                </div>
+              </div>
+
+              <p className="text-sm text-gray-600">
+                Are you sure you want to clear the entire timetable? This will remove all scheduled classes for this section.
+              </p>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-4 border-t border-gray-200">
+              <div className="flex space-x-3">
+                <button 
+                  onClick={() => setShowClearConfirm(false)} 
+                  className="flex-1 btn-secondary"
+                  disabled={clearing}
+                >
+                  Cancel
+                </button>
+                <button 
+                  onClick={clearAllSlots} 
+                  className="flex-1 bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors font-medium text-sm disabled:opacity-50"
+                  disabled={clearing}
+                >
+                  {clearing ? 'Clearing...' : 'Yes, Clear All Slots'}
                 </button>
               </div>
             </div>

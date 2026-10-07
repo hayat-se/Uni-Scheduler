@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { CheckCircle, XCircle, Clock, Eye, CalendarDays } from 'lucide-react'
@@ -31,6 +32,7 @@ const COURSE_COLORS = [
 
 const TimetablePage = () => {
   const { profile } = useAuth()
+  const [searchParams] = useSearchParams()
   const [semesters, setSemesters] = useState([])
   const [sections, setSections] = useState([])
   const [selectedSemester, setSelectedSemester] = useState('')
@@ -66,7 +68,32 @@ const TimetablePage = () => {
         .eq('department_id', profile.department_id)
         .order('created_at', { ascending: false })
       setSemesters(data || [])
-      if (data?.length > 0) setSelectedSemester(data[0].id)
+      
+      // Check if there's a section in URL query parameter
+      const sectionFromUrl = searchParams.get('section')
+      
+      if (sectionFromUrl && data && data.length > 0) {
+        // Find which semester this section belongs to
+        const { data: sectionData } = await supabase
+          .from('sections')
+          .select('semester_id')
+          .eq('id', sectionFromUrl)
+          .single()
+        
+        if (sectionData?.semester_id) {
+          // Check if this semester exists in our list
+          const semesterExists = data.find(s => s.id === sectionData.semester_id)
+          if (semesterExists) {
+            setSelectedSemester(sectionData.semester_id)
+            return // fetchSections will be called by useEffect
+          }
+        }
+      }
+      
+      // Default to most recent semester
+      if (data?.length > 0) {
+        setSelectedSemester(data[0].id)
+      }
     } catch (err) {
       console.error('fetchSemesters:', err)
     }
@@ -80,8 +107,24 @@ const TimetablePage = () => {
         .eq('semester_id', selectedSemester)
         .order('name')
       setSections(data || [])
-      if (data?.length > 0) setSelectedSection(data[0].id)
-      else setSelectedSection('')
+      
+      // Check if there's a section in URL query parameter
+      const sectionFromUrl = searchParams.get('section')
+      
+      if (sectionFromUrl && data && data.length > 0) {
+        // Check if this section exists in the current semester
+        const sectionExists = data.find(s => s.id === sectionFromUrl)
+        if (sectionExists) {
+          setSelectedSection(sectionFromUrl)
+        } else {
+          // Section not in this semester, default to first section
+          setSelectedSection(data[0].id)
+        }
+      } else if (data?.length > 0) {
+        setSelectedSection(data[0].id)
+      } else {
+        setSelectedSection('')
+      }
     } catch (err) {
       console.error('fetchSections:', err)
     }

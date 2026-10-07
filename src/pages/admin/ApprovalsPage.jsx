@@ -57,14 +57,50 @@ const AdminApprovalsPage = () => {
   const handleApprove = async (userId, userName) => {
     setProcessing(userId)
     try {
-      const { error } = await supabase
+      // Get the user's department_id
+      const { data: user, error: userError } = await supabase
+        .from('users')
+        .select('department_id, role')
+        .eq('id', userId)
+        .single()
+
+      if (userError) throw userError
+
+      // Activate the user
+      const { error: updateError } = await supabase
         .from('users')
         .update({ is_active: true })
         .eq('id', userId)
-      if (error) throw error
+      
+      if (updateError) throw updateError
+
+      // Update the department to link this user as HOD or Coordinator
+      if (user.department_id && user.role === 'hod') {
+        const { error: deptError } = await supabase
+          .from('departments')
+          .update({ hod_id: userId })
+          .eq('id', user.department_id)
+        
+        if (deptError) {
+          console.error('Failed to update department hod_id:', deptError)
+          // Don't throw - user is still approved, just log the error
+        }
+      } else if (user.department_id && user.role === 'coordinator') {
+        const { error: deptError } = await supabase
+          .from('departments')
+          .update({ coordinator_id: userId })
+          .eq('id', user.department_id)
+        
+        if (deptError) {
+          console.error('Failed to update department coordinator_id:', deptError)
+          // Don't throw - user is still approved, just log the error
+        }
+      }
+
       toast.success(`${userName} approved!`)
       fetchData()
-    } catch {
+    } catch (err) {
+      console.error('Approval error:', err)
       toast.error('Failed to approve')
     } finally {
       setProcessing(null)
@@ -88,14 +124,50 @@ const AdminApprovalsPage = () => {
     if (!confirm(`Deactivate ${userName}?`)) return
     setProcessing(userId)
     try {
-      const { error } = await supabase
+      // Get the user's department_id and role
+      const { data: user, error: userError } = await supabase
+        .from('users')
+        .select('department_id, role')
+        .eq('id', userId)
+        .single()
+
+      if (userError) throw userError
+
+      // Deactivate the user
+      const { error: updateError } = await supabase
         .from('users')
         .update({ is_active: false })
         .eq('id', userId)
-      if (error) throw error
+      
+      if (updateError) throw updateError
+
+      // Remove the user from department if they were HOD or Coordinator
+      if (user.department_id && user.role === 'hod') {
+        const { error: deptError } = await supabase
+          .from('departments')
+          .update({ hod_id: null })
+          .eq('id', user.department_id)
+          .eq('hod_id', userId) // Only clear if this user is the current HOD
+        
+        if (deptError) {
+          console.error('Failed to clear department hod_id:', deptError)
+        }
+      } else if (user.department_id && user.role === 'coordinator') {
+        const { error: deptError } = await supabase
+          .from('departments')
+          .update({ coordinator_id: null })
+          .eq('id', user.department_id)
+          .eq('coordinator_id', userId) // Only clear if this user is the current coordinator
+        
+        if (deptError) {
+          console.error('Failed to clear department coordinator_id:', deptError)
+        }
+      }
+
       toast.success(`${userName} deactivated.`)
       fetchData()
-    } catch {
+    } catch (err) {
+      console.error('Deactivation error:', err)
       toast.error('Failed to deactivate')
     } finally {
       setProcessing(null)
