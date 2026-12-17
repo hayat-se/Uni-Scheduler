@@ -1,33 +1,11 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { CalendarDays, X, History, CheckCircle, XCircle, Trash2 } from 'lucide-react'
+import { CalendarDays, X, History, CheckCircle, XCircle, Trash2, AlertTriangle, Download } from 'lucide-react'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import toast from 'react-hot-toast'
-
-const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']
-const SLOTS = [
-  { n: 1, label: '8:30–9:25' },
-  { n: 2, label: '9:30–10:25' },
-  { n: 3, label: '10:30–11:25' },
-  { n: 4, label: '11:30–12:25' },
-  { n: 5, label: '12:30–1:25' },
-  { n: 6, label: '1:30–2:25' },
-  { n: 7, label: '2:30–3:25' },
-  { n: 8, label: '3:30–4:25' },
-  { n: 9, label: '4:30–5:25' },
-]
-
-const COURSE_COLORS = [
-  'bg-blue-100 text-blue-800 border-blue-200',
-  'bg-purple-100 text-purple-800 border-purple-200',
-  'bg-green-100 text-green-800 border-green-200',
-  'bg-orange-100 text-orange-800 border-orange-200',
-  'bg-pink-100 text-pink-800 border-pink-200',
-  'bg-teal-100 text-teal-800 border-teal-200',
-  'bg-yellow-100 text-yellow-800 border-yellow-200',
-  'bg-red-100 text-red-800 border-red-200',
-]
+import { DAYS, SLOTS, COURSE_COLORS } from '../../lib/timetable'
+import { exportTimetablePdf } from '../../lib/pdfExport'
 
 const TimetablePage = () => {
   const { profile } = useAuth()
@@ -61,6 +39,8 @@ const TimetablePage = () => {
     duration: ''
   })
   const [submitting, setSubmitting] = useState(false)
+  const [createAvailabilityWarning, setCreateAvailabilityWarning] = useState(null)
+  const [editAvailabilityWarning, setEditAvailabilityWarning] = useState(null)
   
   // Conflict highlighting state
   const [slotConflicts, setSlotConflicts] = useState({}) // { slotId: [array of conflict messages] }
@@ -741,204 +721,83 @@ const TimetablePage = () => {
     }
   }
 
-  // Validation Functions
+  // ── Validation ──────────────────────────────────────────────────────────
+  // Every check runs against one snapshot of the selected semester's timetable,
+  // loaded with two queries, instead of several queries per check. Clash checks
+  // only look at sections of the selected semester, so classes from other
+  // semesters cannot cause false clashes.
 
-  const validateTeacherConflict = async (teacherId, day, startSlot, endSlot, excludeSlotId = null) => {
-    try {
-      // Query timetable_slots for same teacher at same day/time across all sections
-      let query = supabase
-        .from('timetable_slots')
-        .select(`
-          id,
-          day,
-          start_slot,
-          end_slot,
-          section_id,
-          course_assignment_id,
-          sections!inner(name)
-        `)
-        .eq('day', day)
+  const overlaps = (aStart, aEnd, bStart, bEnd) => !(aEnd < bStart || aStart > bEnd)
+  const capitalizeDay = (day) => day.charAt(0).toUpperCase() + day.slice(1)
+  const slotTimeRange = (slot) =>
+    `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
 
-      // Exclude current slot when editing
-      if (excludeSlotId) {
-        query = query.neq('id', excludeSlotId)
-      }
+  // All slots of the selected semester, each with its teacher and section name
+  const loadValidationContext = async () => {
+    const sectionIds = sections.map(s => s.id)
+    if (sectionIds.length === 0) return { slots: [] }
 
-      const { data: slots, error } = await query
+    const { data: slots, error } = await supabase
+      .from('timetable_slots')
+      .select('id, day, start_slot, end_slot, room_id, section_id, course_assignment_id')
+      .in('section_id', sectionIds)
+    if (error) throw error
 
-      if (error) throw error
-
-      if (!slots || slots.length === 0) return null
-
-      // Get course assignments to find teacher IDs
-      const assignmentIds = [...new Set(slots.map(s => s.course_assignment_id).filter(Boolean))]
-      
-      if (assignmentIds.length === 0) return null
-
+    const assignmentIds = [...new Set((slots || []).map(s => s.course_assignment_id).filter(Boolean))]
+    const teacherByAssignment = {}
+    if (assignmentIds.length > 0) {
       const { data: assignments, error: assignmentsError } = await supabase
         .from('course_assignments')
         .select('id, teacher_id')
         .in('id', assignmentIds)
-
       if (assignmentsError) throw assignmentsError
+      ;(assignments || []).forEach(a => { teacherByAssignment[a.id] = a.teacher_id })
+    }
 
-      // Filter slots that belong to the same teacher
-      const teacherSlots = slots.filter(slot => {
-        const assignment = assignments.find(a => a.id === slot.course_assignment_id)
-        return assignment?.teacher_id === teacherId
-      })
-
-      // Check for overlapping time slots
-      for (const slot of teacherSlots) {
-        // Check if time ranges overlap
-        const hasOverlap = !(endSlot < slot.start_slot || startSlot > slot.end_slot)
-        
-        if (hasOverlap) {
-          // Get teacher name for error message
-          const { data: teacher } = await supabase
-            .from('users')
-            .select('full_name, title_prefix')
-            .eq('id', teacherId)
-            .single()
-
-          const teacherName = teacher ? `${teacher.title_prefix} ${teacher.full_name}` : 'Teacher'
-          const timeRange = `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
-          const sectionName = slot.sections?.name || 'another section'
-          
-          return {
-            type: 'teacher_conflict',
-            message: `${teacherName} is already scheduled in ${sectionName} at ${day.charAt(0).toUpperCase() + day.slice(1)} ${timeRange}`
-          }
-        }
-      }
-
-      return null
-    } catch (err) {
-      console.error('validateTeacherConflict error:', err)
-      return {
-        type: 'validation_error',
-        message: 'Failed to validate teacher availability'
-      }
+    const sectionNames = Object.fromEntries(sections.map(s => [s.id, s.name]))
+    return {
+      slots: (slots || []).map(s => ({
+        ...s,
+        teacher_id: teacherByAssignment[s.course_assignment_id] || null,
+        section_name: sectionNames[s.section_id],
+      })),
     }
   }
 
-  const validateRoomConflict = async (roomId, day, startSlot, endSlot, excludeSlotId = null) => {
-    try {
-      // Query timetable_slots for same room at same day/time across all sections
-      let query = supabase
-        .from('timetable_slots')
-        .select(`
-          id,
-          day,
-          start_slot,
-          end_slot,
-          room_id,
-          sections!inner(name)
-        `)
-        .eq('room_id', roomId)
-        .eq('day', day)
-
-      // Exclude current slot when editing
-      if (excludeSlotId) {
-        query = query.neq('id', excludeSlotId)
-      }
-
-      const { data: slots, error } = await query
-
-      if (error) throw error
-
-      if (!slots || slots.length === 0) return null
-
-      // Check for overlapping time slots
-      for (const slot of slots) {
-        // Check if time ranges overlap
-        const hasOverlap = !(endSlot < slot.start_slot || startSlot > slot.end_slot)
-        
-        if (hasOverlap) {
-          // Get room details for error message
-          const { data: room } = await supabase
-            .from('rooms')
-            .select('room_number')
-            .eq('id', roomId)
-            .single()
-
-          const roomNumber = room?.room_number || 'Room'
-          const timeRange = `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
-          const sectionName = slot.sections?.name || 'another section'
-          
-          return {
-            type: 'room_conflict',
-            message: `Room ${roomNumber} is already booked in ${sectionName} at ${day.charAt(0).toUpperCase() + day.slice(1)} ${timeRange}`
-          }
-        }
-      }
-
-      return null
-    } catch (err) {
-      console.error('validateRoomConflict error:', err)
-      return {
-        type: 'validation_error',
-        message: 'Failed to validate room availability'
-      }
+  const validateTeacherConflict = (ctx, teacher, teacherId, day, startSlot, endSlot, excludeSlotId = null) => {
+    if (!teacherId) return null
+    const clash = ctx.slots.find(s =>
+      s.id !== excludeSlotId && s.day === day && s.teacher_id === teacherId &&
+      overlaps(startSlot, endSlot, s.start_slot, s.end_slot))
+    if (!clash) return null
+    const teacherName = teacher ? `${teacher.title_prefix} ${teacher.full_name}` : 'Teacher'
+    return {
+      type: 'teacher_conflict',
+      message: `${teacherName} is already scheduled in ${clash.section_name || 'another section'} at ${capitalizeDay(day)} ${slotTimeRange(clash)}`
     }
   }
 
-  const validateSectionConflict = async (sectionId, day, startSlot, endSlot, excludeSlotId = null) => {
-    try {
-      // Query timetable_slots for same section at same day/time
-      let query = supabase
-        .from('timetable_slots')
-        .select(`
-          id,
-          day,
-          start_slot,
-          end_slot,
-          course_assignment_id
-        `)
-        .eq('section_id', sectionId)
-        .eq('day', day)
+  const validateRoomConflict = (ctx, roomId, day, startSlot, endSlot, excludeSlotId = null) => {
+    const clash = ctx.slots.find(s =>
+      s.id !== excludeSlotId && s.day === day && s.room_id === roomId &&
+      overlaps(startSlot, endSlot, s.start_slot, s.end_slot))
+    if (!clash) return null
+    const roomNumber = rooms.find(r => r.id === roomId)?.room_number || 'Room'
+    return {
+      type: 'room_conflict',
+      message: `Room ${roomNumber} is already booked in ${clash.section_name || 'another section'} at ${capitalizeDay(day)} ${slotTimeRange(clash)}`
+    }
+  }
 
-      // Exclude current slot when editing
-      if (excludeSlotId) {
-        query = query.neq('id', excludeSlotId)
-      }
-
-      const { data: slots, error } = await query
-
-      if (error) throw error
-
-      if (!slots || slots.length === 0) return null
-
-      // Check for overlapping time slots
-      for (const slot of slots) {
-        // Check if time ranges overlap
-        const hasOverlap = !(endSlot < slot.start_slot || startSlot > slot.end_slot)
-        
-        if (hasOverlap) {
-          // Get section name for error message
-          const { data: section } = await supabase
-            .from('sections')
-            .select('name')
-            .eq('id', sectionId)
-            .single()
-
-          const sectionName = section?.name || 'Section'
-          const timeRange = `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
-          
-          return {
-            type: 'section_conflict',
-            message: `Section ${sectionName} already has a class at ${day.charAt(0).toUpperCase() + day.slice(1)} ${timeRange}`
-          }
-        }
-      }
-
-      return null
-    } catch (err) {
-      console.error('validateSectionConflict error:', err)
-      return {
-        type: 'validation_error',
-        message: 'Failed to validate section availability'
-      }
+  const validateSectionConflict = (ctx, sectionId, day, startSlot, endSlot, excludeSlotId = null) => {
+    const clash = ctx.slots.find(s =>
+      s.id !== excludeSlotId && s.section_id === sectionId && s.day === day &&
+      overlaps(startSlot, endSlot, s.start_slot, s.end_slot))
+    if (!clash) return null
+    const sectionName = sections.find(s => s.id === sectionId)?.name || 'Section'
+    return {
+      type: 'section_conflict',
+      message: `Section ${sectionName} already has a class at ${capitalizeDay(day)} ${slotTimeRange(clash)}`
     }
   }
 
@@ -1003,183 +862,126 @@ const TimetablePage = () => {
     return null
   }
 
-  const validateTheory3CHRules = async (courseAssignmentId, sectionId, day, startSlot, endSlot, excludeSlotId = null) => {
-    try {
-      // Get the course info first
-      const assignment = courseAssignments.find(a => a.id === courseAssignmentId)
-      if (!assignment?.courses) return null
-      
-      const course = assignment.courses
-      
-      // Check if this is a 3 CH theory course
-      if (course.credit_hours !== 3 || course.course_type !== 'theory') {
-        return null
-      }
-      
-      // Calculate current slot duration
-      const currentSlotDuration = endSlot - startSlot + 1
-      
-      // Rule: 3 CH theory must be split into 1 slot + 2 slots on different days
-      // Valid durations: 1 or 2
-      if (currentSlotDuration !== 1 && currentSlotDuration !== 2) {
-        return {
-          type: 'theory_3ch_violation',
-          message: 'Theory courses (3 CH) must be split: 1 slot on one day and 2 consecutive slots on another day'
-        }
-      }
-      
-      // Query all slots for the same course_assignment_id in the section
-      let query = supabase
-        .from('timetable_slots')
-        .select('id, day, start_slot, end_slot')
-        .eq('section_id', sectionId)
-        .eq('course_assignment_id', courseAssignmentId)
-      
-      // Exclude current slot when editing
-      if (excludeSlotId) {
-        query = query.neq('id', excludeSlotId)
-      }
-      
-      const { data: existingSlots, error } = await query
-      
-      if (error) throw error
-      
-      // If this is the first slot being created, allow it (will validate when second slot is added)
-      if (!existingSlots || existingSlots.length === 0) {
-        return null
-      }
-      
-      // If there's already 2 or more slots, don't allow more
-      if (existingSlots.length >= 2) {
-        return {
-          type: 'theory_3ch_violation',
-          message: 'Theory courses (3 CH) can only have 2 separate slot entries (1 slot + 2 slots)'
-        }
-      }
-      
-      // There's exactly 1 existing slot - validate the combination
-      const existingSlot = existingSlots[0]
-      const existingDuration = existingSlot.end_slot - existingSlot.start_slot + 1
-      
-      // Check if slots are on different days
-      if (existingSlot.day === day) {
-        return {
-          type: 'theory_3ch_violation',
-          message: 'Theory courses (3 CH) must be split across different days'
-        }
-      }
-      
-      // Check if we have the correct combination: one 1-slot and one 2-slot
-      const durations = [currentSlotDuration, existingDuration].sort()
-      
-      if (durations[0] !== 1 || durations[1] !== 2) {
-        return {
-          type: 'theory_3ch_violation',
-          message: 'Theory courses (3 CH) must be split: 1 slot on one day and 2 consecutive slots on another day'
-        }
-      }
-      
-      return null
-    } catch (err) {
-      console.error('validateTheory3CHRules error:', err)
+  const validateTheory3CHRules = (ctx, courseAssignmentId, sectionId, day, startSlot, endSlot, excludeSlotId = null) => {
+    const assignment = courseAssignments.find(a => a.id === courseAssignmentId)
+    if (!assignment?.courses) return null
+
+    const course = assignment.courses
+    if (course.credit_hours !== 3 || course.course_type !== 'theory') return null
+
+    // 3 CH theory is split into a 1-slot and a 2-slot session on different days
+    const currentSlotDuration = endSlot - startSlot + 1
+    const splitMessage = 'Theory courses (3 CH) must be split: 1 slot on one day and 2 consecutive slots on another day'
+    if (currentSlotDuration !== 1 && currentSlotDuration !== 2) {
+      return { type: 'theory_3ch_violation', message: splitMessage }
+    }
+
+    const existingSlots = ctx.slots.filter(s =>
+      s.section_id === sectionId && s.course_assignment_id === courseAssignmentId && s.id !== excludeSlotId)
+
+    // The first session is always allowed; the rule is checked when the second is added
+    if (existingSlots.length === 0) return null
+
+    if (existingSlots.length >= 2) {
       return {
-        type: 'validation_error',
-        message: 'Failed to validate 3 CH theory course rules'
+        type: 'theory_3ch_violation',
+        message: 'Theory courses (3 CH) can only have 2 separate slot entries (1 slot + 2 slots)'
       }
     }
+
+    const existingSlot = existingSlots[0]
+    if (existingSlot.day === day) {
+      return { type: 'theory_3ch_violation', message: 'Theory courses (3 CH) must be split across different days' }
+    }
+
+    const existingDuration = existingSlot.end_slot - existingSlot.start_slot + 1
+    const durations = [currentSlotDuration, existingDuration].sort()
+    if (durations[0] !== 1 || durations[1] !== 2) {
+      return { type: 'theory_3ch_violation', message: splitMessage }
+    }
+    return null
   }
 
-  // Master Validation Function
-  const validateSlot = async (slotData, excludeSlotId = null) => {
+  // Master validation: returns every broken rule for one slot. Pass `ctx` to
+  // reuse a snapshot when validating many slots at once.
+  const validateSlot = async (slotData, excludeSlotId = null, ctx = null) => {
     const errors = []
-    
-    const { 
-      course_assignment_id, 
-      room_id, 
-      day, 
-      start_slot, 
-      end_slot 
-    } = slotData
-    
-    // Get course and teacher info
+    const { course_assignment_id, room_id, day, start_slot, end_slot } = slotData
+
     const assignment = courseAssignments.find(a => a.id === course_assignment_id)
     if (!assignment?.courses) {
       errors.push('Course information not found')
       return errors
     }
-    
     const course = assignment.courses
-    const teacherId = assignment.teacher_id
-    
-    // 1. Validate Jumma Break (synchronous)
-    const jummaBreakViolation = validateJummaBreak(day, start_slot, end_slot)
-    if (jummaBreakViolation) {
-      errors.push(jummaBreakViolation.message)
+
+    if (!ctx) {
+      try {
+        ctx = await loadValidationContext()
+      } catch (err) {
+        console.error('loadValidationContext:', err)
+        return ['Could not load the timetable to check for clashes. Please try again.']
+      }
     }
-    
-    // 2. Validate Lab Course Rules (synchronous)
-    const labCourseViolation = validateLabCourseRules(course, room_id, start_slot, end_slot, rooms)
-    if (labCourseViolation) {
-      errors.push(labCourseViolation.message)
-    }
-    
-    // 3. Validate Theory 2 CH Rules (synchronous)
-    const theory2CHViolation = validateTheory2CHRules(course, start_slot, end_slot)
-    if (theory2CHViolation) {
-      errors.push(theory2CHViolation.message)
-    }
-    
-    // 4. Validate Theory 3 CH Rules (async)
-    const theory3CHViolation = await validateTheory3CHRules(
-      course_assignment_id,
-      selectedSection,
-      day,
-      start_slot,
-      end_slot,
-      excludeSlotId
-    )
-    if (theory3CHViolation) {
-      errors.push(theory3CHViolation.message)
-    }
-    
-    // 5. Validate Teacher Conflict (async)
-    const teacherConflict = await validateTeacherConflict(
-      teacherId,
-      day,
-      start_slot,
-      end_slot,
-      excludeSlotId
-    )
-    if (teacherConflict) {
-      errors.push(teacherConflict.message)
-    }
-    
-    // 6. Validate Room Conflict (async)
-    const roomConflict = await validateRoomConflict(
-      room_id,
-      day,
-      start_slot,
-      end_slot,
-      excludeSlotId
-    )
-    if (roomConflict) {
-      errors.push(roomConflict.message)
-    }
-    
-    // 7. Validate Section Conflict (async)
-    const sectionConflict = await validateSectionConflict(
-      selectedSection,
-      day,
-      start_slot,
-      end_slot,
-      excludeSlotId
-    )
-    if (sectionConflict) {
-      errors.push(sectionConflict.message)
-    }
-    
+
+    const checks = [
+      validateJummaBreak(day, start_slot, end_slot),
+      validateLabCourseRules(course, room_id, start_slot, end_slot, rooms),
+      validateTheory2CHRules(course, start_slot, end_slot),
+      validateTheory3CHRules(ctx, course_assignment_id, selectedSection, day, start_slot, end_slot, excludeSlotId),
+      validateTeacherConflict(ctx, assignment.users, assignment.teacher_id, day, start_slot, end_slot, excludeSlotId),
+      validateRoomConflict(ctx, room_id, day, start_slot, end_slot, excludeSlotId),
+      validateSectionConflict(ctx, selectedSection, day, start_slot, end_slot, excludeSlotId),
+    ]
+    checks.forEach(c => { if (c) errors.push(c.message) })
     return errors
   }
+
+  // Soft constraint: warn (but allow saving) when the teacher marked the time unavailable
+  const getAvailabilityWarning = async (assignmentId, day, startSlot, endSlot) => {
+    const assignment = courseAssignments.find(a => a.id === assignmentId)
+    if (!assignment?.teacher_id || !day || !startSlot || !endSlot || !selectedSemester) return null
+    const { data, error } = await supabase
+      .from('teacher_availability')
+      .select('slot_number')
+      .eq('teacher_id', assignment.teacher_id)
+      .eq('semester_id', selectedSemester)
+      .eq('day', day)
+      .eq('is_available', false)
+      .gte('slot_number', startSlot)
+      .lte('slot_number', endSlot)
+      .order('slot_number')
+    if (error || !data?.length) return null
+    const teacher = assignment.users
+    const name = teacher ? `${teacher.title_prefix} ${teacher.full_name}` : 'This teacher'
+    const slotsText = data.map(r => `S${r.slot_number}`).join(', ')
+    return `${name} has marked ${capitalizeDay(day)} ${slotsText} as unavailable. You can still save this class.`
+  }
+
+  // Re-check the teacher's availability whenever the create or edit form changes
+  useEffect(() => {
+    if (!showCreateModal || !createForm.course_assignment_id || !createForm.duration) {
+      setCreateAvailabilityWarning(null)
+      return
+    }
+    let cancelled = false
+    const start = parseInt(createForm.start_slot)
+    getAvailabilityWarning(createForm.course_assignment_id, createForm.day, start, start + parseInt(createForm.duration) - 1)
+      .then(w => { if (!cancelled) setCreateAvailabilityWarning(w) })
+    return () => { cancelled = true }
+  }, [showCreateModal, createForm.course_assignment_id, createForm.day, createForm.start_slot, createForm.duration])
+
+  useEffect(() => {
+    if (!showEditModal || !editForm.course_assignment_id || !editForm.duration) {
+      setEditAvailabilityWarning(null)
+      return
+    }
+    let cancelled = false
+    const start = parseInt(editForm.start_slot)
+    getAvailabilityWarning(editForm.course_assignment_id, editForm.day, start, start + parseInt(editForm.duration) - 1)
+      .then(w => { if (!cancelled) setEditAvailabilityWarning(w) })
+    return () => { cancelled = true }
+  }, [showEditModal, editForm.course_assignment_id, editForm.day, editForm.start_slot, editForm.duration])
 
   // Audit Trail Logging Function
   const logTimetableChange = async (changeType, slotId, oldValues = null, newValues = null) => {
@@ -1296,6 +1098,28 @@ const TimetablePage = () => {
   }
 
   // Handle opening history modal
+  // Download the section's timetable as an A4 landscape PDF
+  const handleExportPdf = async () => {
+    const sectionName = sections.find(s => s.id === selectedSection)?.name || 'Section'
+    const semesterName = semesters.find(s => s.id === selectedSemester)?.name || ''
+    try {
+      await exportTimetablePdf({
+        title: `${sectionName} Timetable`,
+        subtitle: [profile?.department?.name, isPublished ? semesterName : `${semesterName} (draft, not published)`],
+        slots: timetableSlots,
+        colorKey: (s) => s.course_assignment?.course?.short_code,
+        cellLines: (s) => {
+          const t = s.course_assignment?.teacher
+          return [s.course_assignment?.course?.short_code, t ? `${t.title_prefix || ''} ${t.full_name}`.trim() : '', s.room?.room_number]
+        },
+        fileName: `${sectionName}_${semesterName}_timetable.pdf`,
+      })
+    } catch (err) {
+      console.error('handleExportPdf:', err)
+      toast.error('Failed to export the PDF')
+    }
+  }
+
   const handleViewHistory = () => {
     setShowHistoryModal(true)
     fetchChangeHistory()
@@ -1719,6 +1543,14 @@ const TimetablePage = () => {
       return
     }
 
+    let ctx
+    try {
+      ctx = await loadValidationContext()
+    } catch (err) {
+      console.error('validateAllSlots:', err)
+      return
+    }
+
     const conflicts = {}
 
     for (const slot of timetableSlots) {
@@ -1730,7 +1562,7 @@ const TimetablePage = () => {
         end_slot: slot.end_slot
       }
 
-      const errors = await validateSlot(slotData, slot.id)
+      const errors = await validateSlot(slotData, slot.id, ctx)
       
       if (errors.length > 0) {
         conflicts[slot.id] = errors
@@ -1938,6 +1770,16 @@ const TimetablePage = () => {
                       <span>Clear All</span>
                     </button>
                     
+                    {/* Export PDF Button */}
+                    <button
+                      onClick={handleExportPdf}
+                      className="flex items-center space-x-2 px-4 py-2 bg-gray-100 text-gray-700 hover:bg-gray-200 rounded-lg font-medium text-sm transition-colors disabled:opacity-50"
+                      disabled={timetableSlots.length === 0}
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Export PDF</span>
+                    </button>
+
                     {/* View History Button */}
                     <button
                       onClick={handleViewHistory}
@@ -2180,6 +2022,13 @@ const TimetablePage = () => {
                 )}
               </div>
 
+              {createAvailabilityWarning && (
+                <div className="flex items-start text-xs text-yellow-800 bg-yellow-50 border border-yellow-200 px-3 py-2 rounded-lg">
+                  <AlertTriangle className="w-4 h-4 mr-1.5 flex-shrink-0" />
+                  <span>{createAvailabilityWarning}</span>
+                </div>
+              )}
+
               {/* Action Buttons */}
               <div className="flex space-x-3 pt-2 pb-2">
                 <button 
@@ -2312,6 +2161,13 @@ const TimetablePage = () => {
                   </p>
                 )}
               </div>
+
+              {editAvailabilityWarning && (
+                <div className="flex items-start text-xs text-yellow-800 bg-yellow-50 border border-yellow-200 px-3 py-2 rounded-lg">
+                  <AlertTriangle className="w-4 h-4 mr-1.5 flex-shrink-0" />
+                  <span>{editAvailabilityWarning}</span>
+                </div>
+              )}
 
               {/* Action Buttons */}
               <div className="flex space-x-3 pt-2 pb-2">
