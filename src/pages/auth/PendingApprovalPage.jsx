@@ -118,7 +118,7 @@ const PendingApprovalPage = () => {
 
             {/* Note */}
             <div className="border-t border-gray-100 pt-4 text-xs text-gray-500 space-y-1">
-              <p>📧 You will be notified by email once your account is activated.</p>
+              <p>🔑 Once your account is approved, sign in and you will go straight to your portal.</p>
               <p>⏱ Approval typically takes 1–2 business days.</p>
               <p>❓ Contact your department if you need urgent access.</p>
             </div>
