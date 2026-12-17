@@ -50,7 +50,7 @@ Requirements: Node.js 18+, npm and a Supabase project.
 ```
 src/
   App.jsx                 Routes for the four portals
-  lib/                    Supabase client, timetable constants
+  lib/                    Supabase client, timetable helpers, PDF export
   contexts/AuthContext    Session, profile and role helpers
   components/             Route guards, notification bell, spinner
   layouts/                Sidebar shell for each portal
@@ -61,5 +61,6 @@ supabase/
 docs/
   REQUIREMENTS.md         Requirements with implementation status
   PROJECT_REPORT.md       Architecture, database, workflows, known issues
+  BPM-CEP-Report/         BPM course report (Word, PDF, BPMN diagrams, screenshots)
 .kiro/specs/              Phase 3 spec and task list
 ```
