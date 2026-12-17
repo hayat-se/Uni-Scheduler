@@ -2,33 +2,11 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { CheckCircle, XCircle, Clock, Eye, CalendarDays } from 'lucide-react'
+import { CheckCircle, XCircle, Clock, Eye, CalendarDays, Download } from 'lucide-react'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import toast from 'react-hot-toast'
-
-const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']
-const SLOTS = [
-  { n: 1, label: '8:30–9:25' },
-  { n: 2, label: '9:30–10:25' },
-  { n: 3, label: '10:30–11:25' },
-  { n: 4, label: '11:30–12:25' },
-  { n: 5, label: '12:30–1:25' },
-  { n: 6, label: '1:30–2:25' },
-  { n: 7, label: '2:30–3:25' },
-  { n: 8, label: '3:30–4:25' },
-  { n: 9, label: '4:30–5:25' },
-]
-
-const COURSE_COLORS = [
-  'bg-blue-100 text-blue-800 border-blue-200',
-  'bg-purple-100 text-purple-800 border-purple-200',
-  'bg-green-100 text-green-800 border-green-200',
-  'bg-orange-100 text-orange-800 border-orange-200',
-  'bg-pink-100 text-pink-800 border-pink-200',
-  'bg-teal-100 text-teal-800 border-teal-200',
-  'bg-yellow-100 text-yellow-800 border-yellow-200',
-  'bg-red-100 text-red-800 border-red-200',
-]
+import { DAYS, SLOTS, COURSE_COLORS } from '../../lib/timetable'
+import { exportTimetablePdf } from '../../lib/pdfExport'
 
 const TimetablePage = () => {
   const { profile } = useAuth()
@@ -296,6 +274,28 @@ const TimetablePage = () => {
     }
   }
 
+  // Download the section's timetable as an A4 landscape PDF
+  const handleExportPdf = async () => {
+    const sectionName = sections.find(s => s.id === selectedSection)?.name || 'Section'
+    const semesterName = semesters.find(s => s.id === selectedSemester)?.name || ''
+    try {
+      await exportTimetablePdf({
+        title: `${sectionName} Timetable`,
+        subtitle: [profile?.department?.name, semesterName],
+        slots: timetableSlots,
+        colorKey: (s) => s.course_assignment?.course?.short_code,
+        cellLines: (s) => {
+          const t = s.course_assignment?.teacher
+          return [s.course_assignment?.course?.short_code, t ? `${t.title_prefix || ''} ${t.full_name}`.trim() : '', s.room?.room_number]
+        },
+        fileName: `${sectionName}_${semesterName}_timetable.pdf`,
+      })
+    } catch (err) {
+      console.error('handleExportPdf:', err)
+      toast.error('Failed to export the PDF')
+    }
+  }
+
   // Build grid cell lookup: day -> slot -> slot data
   const getSlotForCell = (day, slotNum) => {
     return timetableSlots.find(s =>
@@ -392,6 +392,14 @@ const TimetablePage = () => {
                   </div>
                 </div>
               </div>
+
+              {!loading && timetableSlots.length > 0 && (
+                <div className="flex justify-end">
+                  <button onClick={handleExportPdf} className="btn-secondary flex items-center text-sm">
+                    <Download className="w-4 h-4 mr-1.5" /> Export PDF
+                  </button>
+                </div>
+              )}
 
               {/* Timetable Grid */}
               {loading ? (
