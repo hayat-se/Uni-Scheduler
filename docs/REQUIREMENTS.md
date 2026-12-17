@@ -3,7 +3,7 @@
 **Project:** UniScheduler: university timetable management system
 **Pilot client:** Bahria University, Department of Software Engineering
 **Version:** V1
-**Last updated:** 2026-09-30
+**Last updated:** 2026-12-17
 
 ---
 
@@ -16,7 +16,7 @@ UniScheduler replaces manual timetable scheduling with a web system. It lets dep
 - Give each role its own portal (Admin, HOD, Coordinator, Teacher)
 - Send notifications when a timetable is published or changed
 - Handle teacher leave, makeup classes and missed-hours monitoring (planned)
-- Export timetables to PDF in the university's format (planned)
+- Export timetables to PDF
 
 ### Status legend
 
@@ -182,9 +182,9 @@ There are four roles, and accounts are approved in a chain: each role is activat
 | TT-15 | HOD approval workflow: when autonomy is off, changes become `pending` until the HOD reviews them | 🟡 All changes are currently auto-approved |
 | TT-16 | Auto-generate a timetable with a Genetic Algorithm (Python FastAPI service), finishing in under 30 seconds | ⬜ |
 | TT-17 | Special groups and prerequisite groups: parallel slots for different subgroups of a section, shown with a group badge | ⬜ |
-| TT-18 | Teacher availability warning while creating or editing a slot | ⬜ |
+| TT-18 | Teacher availability warning while creating or editing a slot | ✅ Soft warning; the class can still be saved |
 | TT-19 | Copy a section's timetable to another section, validating it and leaving it unpublished | ⬜ |
-| TT-20 | Export to PDF: A4 landscape, header with section, semester and date, in the institutional format | ⬜ |
+| TT-20 | Export to PDF: A4 landscape, header with section, semester and date, in the institutional format | 🟡 A4 landscape export from the Coordinator, HOD and Teacher views; the exact institutional template is not matched yet |
 | TT-21 | Statistics panel: scheduled hours, conflicts, room utilisation, teacher load and unscheduled assignments | ⬜ |
 | TT-22 | Undo and redo for the last 20 operations | ⬜ |
 
@@ -197,12 +197,12 @@ There are four roles, and accounts are approved in a chain: each role is activat
 | NOT-3 | Email notifications through Resend.com | ⬜ |
 | NOT-4 | Full set of notification triggers (27 events, per the SRS) | ⬜ |
 
-### 3.7 Teacher Portal (Planned)
+### 3.7 Teacher Portal
 
 | ID | Requirement | Status |
 |---|---|---|
-| TCH-1 | Personal timetable view | ⬜ |
-| TCH-2 | Weekly availability management | ⬜ |
+| TCH-1 | Personal timetable view: published classes across all sections, course list with scheduled hours, PDF export | ✅ |
+| TCH-2 | Weekly availability management per semester (dashboard reminds teachers who have not set it) | ✅ |
 | TCH-3 | Leave requests (Planned or Emergency) | ⬜ |
 | TCH-4 | Respond to makeup class recommendations and request makeup slots | ⬜ |
 | TCH-5 | Missed-hours warnings | ⬜ |
@@ -295,7 +295,7 @@ Supabase PostgreSQL with 20 tables, all protected by Row-Level Security:
 ### 6.2 Development environment
 
 - Node.js v18 or later, and npm
-- A Supabase project with the schema, RLS policies and seed data applied (see `Guides/DATABASE-SETUP-GUIDE.md`)
+- A Supabase project with the schema, RLS policies and seed data applied (see the setup section of `README.md`)
 - A `.env` file containing:
   ```
   VITE_SUPABASE_URL=<your-supabase-url>
@@ -315,12 +315,12 @@ Current versions of Chrome, Edge, Firefox and Safari, on desktop, tablet and mob
 |---|---|---|
 | 1 | Foundation: database, RLS, auth, Admin portal | ✅ Complete |
 | 2 | HOD portal | ✅ Mostly complete (approval workflow partial) |
-| 3 | Timetable core: grid, manual editing, validation, heatmap, audit, publishing | 🟡 Core done; groups, availability, duplication, stats and undo pending |
+| 3 | Timetable core: grid, manual editing, validation, heatmap, audit, publishing | 🟡 Core and availability warning done; groups, duplication, stats and undo pending |
 | 4 | Algorithm engine (FastAPI and Genetic Algorithm) | ⬜ |
 | 5 | Coordinator extras: leave, makeup, hours monitoring | ⬜ |
-| 6 | Teacher portal | ⬜ |
+| 6 | Teacher portal | 🟡 Dashboard, timetable and availability done; leave, makeup and missed hours wait for phase 5 |
 | 7 | Notifications: email and the full set of triggers | 🟡 In-app publish notifications done |
-| 8 | PDF export | ⬜ |
+| 8 | PDF export | 🟡 Generic A4 export done; institutional template pending |
 | 9 | Testing and polish | ⬜ |
 | 10 | Deployment (Vercel and Render) | ⬜ |
 
@@ -330,6 +330,6 @@ Current versions of Chrome, Edge, Firefox and Safari, on desktop, tablet and mob
 
 - `.kiro/specs/phase-3-timetable-core/requirements.md`: detailed Phase 3 acceptance criteria
 - `.kiro/specs/phase-3-timetable-core/design.md`, `tasks.md`: Phase 3 design and task list
-- `Guides/README.md`, `Guides/WHAT-WE-BUILT.md`: project overview and Phase 1 summary
-- `Guides/DATABASE-SETUP-GUIDE.md`: database setup
+- `README.md`: project overview, setup and layout
+- `docs/PROJECT_REPORT.md`: detailed project report (architecture, database, workflows, known issues)
 - `UniScheduler-SRS-v1-0.docx`: the full Software Requirements Specification (not in this repository)
