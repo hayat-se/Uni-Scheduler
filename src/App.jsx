@@ -40,6 +40,8 @@ import CoordinatorApprovalsPage from './pages/coordinator/ApprovalsPage'
 // Teacher Pages
 import TeacherLayout from './layouts/TeacherLayout'
 import TeacherDashboard from './pages/teacher/TeacherDashboard'
+import MyTimetablePage from './pages/teacher/MyTimetablePage'
+import AvailabilityPage from './pages/teacher/AvailabilityPage'
 
 function App() {
   return (
@@ -119,6 +121,8 @@ function App() {
           <Route element={<ProtectedRoute allowedRoles={['teacher']} />}>
             <Route path="/teacher" element={<TeacherLayout />}>
               <Route index element={<TeacherDashboard />} />
+              <Route path="timetable" element={<MyTimetablePage />} />
+              <Route path="availability" element={<AvailabilityPage />} />
             </Route>
           </Route>
 
