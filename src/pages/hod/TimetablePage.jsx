@@ -5,8 +5,9 @@ import { useAuth } from '../../contexts/AuthContext'
 import { CheckCircle, XCircle, Clock, Eye, CalendarDays, Download } from 'lucide-react'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import toast from 'react-hot-toast'
-import { DAYS, SLOTS, COURSE_COLORS } from '../../lib/timetable'
-import { exportTimetablePdf } from '../../lib/pdfExport'
+import { DAYS, COURSE_COLORS, dayLabel, slotRangeLabel } from '../../lib/timetable'
+import TimetableGrid from '../../components/TimetableGrid'
+import { exportTimetablePdf, courseTableRows, pdfDate } from '../../lib/pdfExport'
 
 const TimetablePage = () => {
   const { profile } = useAuth()
@@ -17,10 +18,12 @@ const TimetablePage = () => {
   const [selectedSection, setSelectedSection] = useState('')
   const [timetableSlots, setTimetableSlots] = useState([])
   const [pendingChanges, setPendingChanges] = useState([])
-  const [activeTab, setActiveTab] = useState('timetable') // 'timetable' | 'changes'
+  // ?tab=changes (from a "change awaiting approval" notification) opens the review list
+  const [activeTab, setActiveTab] = useState(searchParams.get('tab') === 'changes' ? 'changes' : 'timetable')
   const [loading, setLoading] = useState(false)
   const [reviewModal, setReviewModal] = useState(null) // change being reviewed
   const [reviewNote, setReviewNote] = useState('')
+  const [reviewing, setReviewing] = useState(false)
   const [colorMap, setColorMap] = useState({})
 
   useEffect(() => {
@@ -29,6 +32,14 @@ const TimetablePage = () => {
       fetchPendingChanges()
     }
   }, [profile])
+
+  // A notification clicked while this page is already open
+  useEffect(() => {
+    if (searchParams.get('tab') === 'changes') {
+      setActiveTab('changes')
+      if (profile?.department_id) fetchPendingChanges()
+    }
+  }, [searchParams])
 
   useEffect(() => {
     if (selectedSemester) fetchSections()
@@ -42,7 +53,7 @@ const TimetablePage = () => {
     try {
       const { data } = await supabase
         .from('semesters')
-        .select('id, name')
+        .select('id, name, start_date, end_date')
         .eq('department_id', profile.department_id)
         .order('created_at', { ascending: false })
       setSemesters(data || [])
@@ -118,7 +129,7 @@ const TimetablePage = () => {
     try {
       const { data, error } = await supabase
         .from('timetable_slots')
-        .select('id, day, start_slot, end_slot, slot_type, is_published, room_id, course_assignment_id')
+        .select('id, day, start_slot, end_slot, slot_type, is_published, room_id, course_assignment_id, special_group_id')
         .eq('section_id', selectedSection)
         .eq('is_published', true)
 
@@ -146,7 +157,7 @@ const TimetablePage = () => {
       if (assignmentIds.length > 0) {
         const { data: assignments } = await supabase
           .from('course_assignments')
-          .select('id, teacher_id, course_id')
+          .select('id, teacher_id, course_id, special_group_id')
           .in('id', assignmentIds)
 
         // Fetch teachers and courses
@@ -155,6 +166,7 @@ const TimetablePage = () => {
 
         let teachersMap = {}
         let coursesMap  = {}
+        let groupsMap   = {}
 
         if (teacherIds.length > 0) {
           const { data: teachers } = await supabase
@@ -172,11 +184,21 @@ const TimetablePage = () => {
           ;(courses || []).forEach(c => { coursesMap[c.id] = c })
         }
 
+        const groupIds = [...new Set((assignments || []).map(a => a.special_group_id).filter(Boolean))]
+        if (groupIds.length > 0) {
+          const { data: groups } = await supabase
+            .from('special_groups')
+            .select('id, name')
+            .in('id', groupIds)
+          ;(groups || []).forEach(g => { groupsMap[g.id] = g })
+        }
+
         ;(assignments || []).forEach(a => {
           assignmentsMap[a.id] = {
             ...a,
             teacher: teachersMap[a.teacher_id] || null,
             course:  coursesMap[a.course_id]   || null,
+            group:   groupsMap[a.special_group_id] || null,
           }
         })
       }
@@ -202,92 +224,195 @@ const TimetablePage = () => {
     }
   }
 
+  // Pending timetable change requests from the Coordinator, with the course,
+  // teacher, room and section names needed to review them
   const fetchPendingChanges = async () => {
     try {
       const { data, error } = await supabase
         .from('timetable_changes')
-        .select('id, change_type, status, old_values, new_values, created_at, changed_by, timetable_slot_id')
+        .select('id, change_type, section_id, old_values, new_values, created_at, changed_by, timetable_slot_id')
         .eq('status', 'pending')
-        .order('created_at', { ascending: false })
+        .order('created_at', { ascending: true })
 
-      if (error || !data || data.length === 0) {
+      if (error) throw error
+      if (!data?.length) {
         setPendingChanges([])
         return
       }
 
-      // Fetch changed_by users
-      const userIds = [...new Set(data.map(c => c.changed_by).filter(Boolean))]
-      let usersMap = {}
-      if (userIds.length > 0) {
-        const { data: users } = await supabase
-          .from('users')
-          .select('id, full_name, title_prefix')
-          .in('id', userIds)
-        ;(users || []).forEach(u => { usersMap[u.id] = u })
+      const values = data.flatMap(c => [c.old_values, c.new_values, ...(c.new_values?.slots || [])]).filter(Boolean)
+      const unique = (list) => [...new Set(list.filter(Boolean))]
+      const userIds = unique(data.map(c => c.changed_by))
+      const sectionIds = unique(data.map(c => c.section_id))
+      const assignmentIds = unique(values.map(v => v.course_assignment_id))
+      const roomIds = unique(values.map(v => v.room_id))
+
+      const [usersRes, sectionsRes, assignmentsRes, roomsRes] = await Promise.all([
+        userIds.length ? supabase.from('users').select('id, full_name, title_prefix').in('id', userIds) : { data: [] },
+        sectionIds.length ? supabase.from('sections').select('id, name').in('id', sectionIds) : { data: [] },
+        assignmentIds.length ? supabase.from('course_assignments').select('id, course_id, teacher_id').in('id', assignmentIds) : { data: [] },
+        roomIds.length ? supabase.from('rooms').select('id, room_number').in('id', roomIds) : { data: [] },
+      ])
+      const assignments = assignmentsRes.data || []
+      const courseIds = unique(assignments.map(a => a.course_id))
+      const teacherIds = unique(assignments.map(a => a.teacher_id))
+      const [coursesRes, teachersRes] = await Promise.all([
+        courseIds.length ? supabase.from('courses').select('id, name, short_code').in('id', courseIds) : { data: [] },
+        teacherIds.length ? supabase.from('users').select('id, full_name, title_prefix').in('id', teacherIds) : { data: [] },
+      ])
+
+      const byId = (rows) => Object.fromEntries((rows || []).map(r => [r.id, r]))
+      const users = byId(usersRes.data)
+      const sectionsById = byId(sectionsRes.data)
+      const rooms = byId(roomsRes.data)
+      const courses = byId(coursesRes.data)
+      const teachers = byId(teachersRes.data)
+      const assignmentsById = byId(assignments)
+
+      // Readable form of a class: course, time, teacher, room
+      const describe = (v) => {
+        if (!v) return null
+        const a = assignmentsById[v.course_assignment_id]
+        const course = a && courses[a.course_id]
+        const teacher = a && teachers[a.teacher_id]
+        return {
+          course: course ? `${course.short_code} · ${course.name}` : 'Unknown course',
+          code: course?.short_code || 'a class',
+          time: v.day && v.start_slot ? `${dayLabel(v.day)} S${v.start_slot}${v.end_slot !== v.start_slot ? `–S${v.end_slot}` : ''} (${slotRangeLabel(v.start_slot, v.end_slot)})` : '',
+          teacher: teacher ? `${teacher.title_prefix || ''} ${teacher.full_name}`.trim() : '',
+          room: rooms[v.room_id]?.room_number || '',
+        }
       }
 
-      // Fetch timetable slots
-      const slotIds = [...new Set(data.map(c => c.timetable_slot_id).filter(Boolean))]
-      let slotsMap = {}
-      if (slotIds.length > 0) {
-        const { data: slots } = await supabase
-          .from('timetable_slots')
-          .select('id, day, start_slot, end_slot, course_assignment_id')
-          .in('id', slotIds)
-        ;(slots || []).forEach(s => { slotsMap[s.id] = s })
-      }
-
-      const enriched = data.map(c => ({
+      setPendingChanges(data.map(c => ({
         ...c,
-        changed_by_user: usersMap[c.changed_by] || null,
-        timetable_slot: slotsMap[c.timetable_slot_id] || null,
-      }))
-
-      setPendingChanges(enriched)
+        changed_by_user: users[c.changed_by] || null,
+        section_name: sectionsById[c.section_id]?.name || 'Section',
+        before: describe(c.old_values),
+        after: describe(c.new_values),
+        generated: c.change_type === 'auto_generate'
+          ? [...(c.new_values?.slots || [])]
+              .sort((x, y) => DAYS.indexOf(x.day) - DAYS.indexOf(y.day) || x.start_slot - y.start_slot)
+              .map(describe)
+          : null,
+      })))
     } catch (err) {
       console.error('fetchPendingChanges:', err)
       setPendingChanges([])
     }
   }
 
-  const handleReview = async (action) => {
+  // Approve (the database applies the change) or reject (it is discarded)
+  const handleReview = async (approve) => {
     if (!reviewModal) return
+    setReviewing(true)
     try {
-      const { error } = await supabase
-        .from('timetable_changes')
-        .update({
-          status: action,
-          reviewed_by: profile.id,
-          review_note: reviewNote,
-          reviewed_at: new Date().toISOString(),
-        })
-        .eq('id', reviewModal.id)
-
+      const { error } = await supabase.rpc('review_timetable_change', {
+        p_change: reviewModal.id,
+        p_approve: approve,
+        p_note: reviewNote.trim() || null,
+      })
       if (error) throw error
 
-      toast.success(`Change ${action} successfully!`)
+      toast.success(approve ? 'Change approved and applied' : 'Change rejected')
       setReviewModal(null)
       setReviewNote('')
       fetchPendingChanges()
+      if (selectedSection) fetchTimetable()
     } catch (err) {
-      toast.error('Failed to update change status')
+      console.error('handleReview:', err)
+      toast.error(err.message || 'Failed to review the change')
+      fetchPendingChanges()
+    } finally {
+      setReviewing(false)
     }
+  }
+
+  const CHANGE_LABELS = {
+    create: { label: 'ADD CLASS', className: 'badge-success' },
+    update: { label: 'CHANGE CLASS', className: 'badge-warning' },
+    delete: { label: 'REMOVE CLASS', className: 'badge-danger' },
+    bulk_delete: { label: 'CLEAR ALL', className: 'badge-danger' },
+    auto_generate: { label: 'GENERATED TIMETABLE', className: 'badge-info' },
+  }
+
+  // Details of one request, shared by the list and the review dialog
+  const renderChangeDetails = (change) => {
+    const line = (d) => [d?.time, d?.teacher, d?.room].filter(Boolean).join(' · ')
+    if (change.change_type === 'bulk_delete') {
+      return <p className="text-sm text-gray-700">Remove all {change.old_values?.slot_count ?? ''} classes from the timetable</p>
+    }
+    if (change.change_type === 'auto_generate') {
+      return (
+        <div className="text-sm text-gray-700 space-y-1">
+          <p>
+            Replace the {change.old_values?.slot_count ?? 0} current classes with a timetable of{' '}
+            {change.new_values?.slot_count ?? change.generated?.length ?? 0} classes made by the generator
+          </p>
+          <ul className="max-h-40 overflow-y-auto text-xs text-gray-600 space-y-0.5 border-l-2 border-gray-200 pl-2">
+            {(change.generated || []).map((d, i) => (
+              <li key={i}><span className="font-medium text-gray-800">{d?.code}</span> · {line(d)}</li>
+            ))}
+          </ul>
+        </div>
+      )
+    }
+    if (change.change_type === 'update') {
+      return (
+        <div className="text-sm text-gray-700 space-y-0.5">
+          <p className="font-semibold text-gray-900">{change.after?.course || change.before?.course}</p>
+          <p><span className="text-gray-500">From:</span> {line(change.before)}</p>
+          <p><span className="text-gray-500">To:</span> {line(change.after)}</p>
+        </div>
+      )
+    }
+    const d = change.after || change.before
+    return (
+      <div className="text-sm text-gray-700 space-y-0.5">
+        <p className="font-semibold text-gray-900">{d?.course}</p>
+        <p>{line(d)}</p>
+      </div>
+    )
   }
 
   // Download the section's timetable as an A4 landscape PDF
   const handleExportPdf = async () => {
     const sectionName = sections.find(s => s.id === selectedSection)?.name || 'Section'
-    const semesterName = semesters.find(s => s.id === selectedSemester)?.name || ''
+    const semester = semesters.find(s => s.id === selectedSemester)
+    const semesterName = semester?.name || ''
+    const personName = (t) => (t ? `${t.title_prefix || ''} ${t.full_name}`.trim() : '')
     try {
       await exportTimetablePdf({
-        title: `${sectionName} Timetable`,
-        subtitle: [profile?.department?.name, semesterName],
+        title: `Class Timetable: ${sectionName}`,
+        details: [
+          profile?.department?.name,
+          semesterName,
+          semester?.start_date ? `${pdfDate(semester.start_date)} to ${pdfDate(semester.end_date)}` : null,
+        ],
+        status: null,
         slots: timetableSlots,
         colorKey: (s) => s.course_assignment?.course?.short_code,
-        cellLines: (s) => {
-          const t = s.course_assignment?.teacher
-          return [s.course_assignment?.course?.short_code, t ? `${t.title_prefix || ''} ${t.full_name}`.trim() : '', s.room?.room_number]
+        cellLines: (s, { compact }) => {
+          const a = s.course_assignment
+          const code = a?.course?.short_code
+          if (compact) return [a?.group ? `${code} (${a.group.name})` : code, s.room?.room_number]
+          return [code, a?.group?.name, personName(a?.teacher), s.room?.room_number]
         },
+        table: {
+          columns: [
+            { header: 'Code', weight: 1 }, { header: 'Course', weight: 3 }, { header: 'For', weight: 1.6 },
+            { header: 'Teacher', weight: 2.4 }, { header: 'Room(s)', weight: 1.6 }, { header: 'Periods / week', weight: 1.2 },
+          ],
+          rows: courseTableRows(timetableSlots, s => ({
+            key: s.course_assignment_id,
+            code: s.course_assignment?.course?.short_code || '',
+            name: s.course_assignment?.course?.name || '',
+            group: s.course_assignment?.group?.name || 'Whole section',
+            teacher: personName(s.course_assignment?.teacher),
+            room: s.room?.room_number,
+          })).map(r => [r.code, r.name, r.group, r.teacher, [...r.rooms].join(', '), String(r.hours)]),
+        },
+        signatures: ['Prepared by (Coordinator)', 'Approved by (Head of Department)'],
         fileName: `${sectionName}_${semesterName}_timetable.pdf`,
       })
     } catch (err) {
@@ -295,20 +420,6 @@ const TimetablePage = () => {
       toast.error('Failed to export the PDF')
     }
   }
-
-  // Build grid cell lookup: day -> slot -> slot data
-  const getSlotForCell = (day, slotNum) => {
-    return timetableSlots.find(s =>
-      s.day === day &&
-      slotNum >= s.start_slot &&
-      slotNum <= s.end_slot
-    )
-  }
-
-  const isSlotStart = (slot, slotNum) => slot?.start_slot === slotNum
-
-  const isFriday12to2 = (day, slotNum) =>
-    day === 'friday' && (slotNum === 5 || slotNum === 6)
 
   return (
     <div className="space-y-6">
@@ -423,72 +534,21 @@ const TimetablePage = () => {
                   </p>
                 </div>
               ) : (
-            <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="min-w-full border-collapse">
-                  <thead>
-                    <tr className="bg-gray-50">
-                      <th className="px-3 py-3 text-left text-xs font-semibold text-gray-500 uppercase border-b border-r border-gray-200 w-24">
-                        Day
-                      </th>
-                      {SLOTS.map(slot => (
-                        <th key={slot.n} className="px-2 py-3 text-center text-xs font-semibold text-gray-500 border-b border-r border-gray-200 min-w-[90px]">
-                          <div>S{slot.n}</div>
-                          <div className="font-normal text-gray-400">{slot.label}</div>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {DAYS.map(day => (
-                      <tr key={day} className="border-b border-gray-100">
-                        <td className="px-3 py-2 text-xs font-semibold text-gray-700 capitalize border-r border-gray-200 bg-gray-50">
-                          {day.slice(0, 3).toUpperCase()}
-                        </td>
-                        {SLOTS.map(slot => {
-                          // Skip Friday slots 5-6 (Jumma break)
-                          if (isFriday12to2(day, slot.n)) {
-                            if (slot.n === 5) {
-                              return (
-                                <td key={slot.n} colSpan={2} className="px-2 py-2 text-center border-r border-gray-200 bg-green-50">
-                                  <span className="text-xs text-green-700 font-medium">Jumma Break</span>
-                                </td>
-                              )
-                            }
-                            return null
-                          }
-
-                          const slotData = getSlotForCell(day, slot.n)
-                          if (!slotData) {
-                            return (
-                              <td key={slot.n} className="px-2 py-2 border-r border-gray-200 min-h-[60px]">
-                              </td>
-                            )
-                          }
-
-                          if (!isSlotStart(slotData, slot.n)) return null
-
-                          const span = slotData.end_slot - slotData.start_slot + 1
-                          const course = slotData.course_assignment?.course
-                          const teacher = slotData.course_assignment?.teacher
-                          const colorClass = colorMap[course?.short_code] || COURSE_COLORS[0]
-
-                          return (
-                            <td key={slot.n} colSpan={span} className="px-1 py-1 border-r border-gray-200">
-                              <div className={`rounded-lg border p-1.5 text-xs ${colorClass}`}>
-                                <p className="font-semibold truncate">{course?.short_code}</p>
-                                <p className="truncate opacity-80">{teacher?.title_prefix} {teacher?.full_name}</p>
-                                <p className="truncate opacity-70">{slotData.room?.room_number}</p>
-                              </div>
-                            </td>
-                          )
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <TimetableGrid
+              slots={timetableSlots}
+              colorFor={(s) => colorMap[s.course_assignment?.course?.short_code] || COURSE_COLORS[0]}
+              renderSlot={(s) => {
+                const teacher = s.course_assignment?.teacher
+                return (
+                  <>
+                    <p className="font-semibold truncate">{s.course_assignment?.course?.short_code}</p>
+                    {s.course_assignment?.group && <p className="truncate text-[10px] font-medium">{s.course_assignment.group.name}</p>}
+                    <p className="truncate opacity-80">{teacher?.title_prefix} {teacher?.full_name}</p>
+                    <p className="truncate opacity-70">{s.room?.room_number}</p>
+                  </>
+                )
+              }}
+            />
               )}
             </>
           )}
@@ -507,29 +567,17 @@ const TimetablePage = () => {
             pendingChanges.map((change) => (
               <div key={change.id} className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 sm:p-5">
                 <div className="flex items-start justify-between flex-wrap gap-3">
-                  <div>
-                    <div className="flex items-center space-x-2 mb-1">
-                      <span className={`badge text-xs ${
-                        change.change_type === 'create' ? 'badge-success' :
-                        change.change_type === 'delete' ? 'badge-danger' : 'badge-warning'
-                      }`}>
-                        {change.change_type.toUpperCase()}
+                  <div className="min-w-0">
+                    <div className="flex items-center flex-wrap gap-2 mb-2">
+                      <span className={`badge text-xs ${CHANGE_LABELS[change.change_type]?.className || 'badge-gray'}`}>
+                        {CHANGE_LABELS[change.change_type]?.label || change.change_type.toUpperCase()}
                       </span>
-                      <span className="badge badge-gray text-xs">PENDING</span>
+                      <span className="badge badge-gray text-xs">{change.section_name}</span>
                     </div>
-                    <p className="text-sm font-semibold text-gray-900">
-                      {change.timetable_slot?.course_assignment?.course?.name || 'Timetable slot'}
-                    </p>
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      {change.timetable_slot?.day?.toUpperCase()} · Slot {change.timetable_slot?.start_slot}–{change.timetable_slot?.end_slot}
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      Teacher: {change.timetable_slot?.course_assignment?.teacher?.title_prefix}{' '}
-                      {change.timetable_slot?.course_assignment?.teacher?.full_name}
-                    </p>
-                    <p className="text-xs text-gray-400 mt-1">
-                      Changed by: {change.changed_by_user?.full_name} ·{' '}
-                      {new Date(change.created_at).toLocaleDateString()}
+                    {renderChangeDetails(change)}
+                    <p className="text-xs text-gray-400 mt-2">
+                      Requested by {change.changed_by_user ? `${change.changed_by_user.title_prefix || ''} ${change.changed_by_user.full_name}`.trim() : 'the Coordinator'} ·{' '}
+                      {new Date(change.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
                     </p>
                   </div>
                   <button
@@ -554,12 +602,17 @@ const TimetablePage = () => {
             </div>
             <div className="px-5 py-4 space-y-4">
               {/* Change details */}
-              <div className="bg-gray-50 rounded-lg p-3 text-sm space-y-1">
-                <p><span className="font-medium">Type:</span> {reviewModal.change_type}</p>
-                <p><span className="font-medium">Course:</span> {reviewModal.timetable_slot?.course_assignment?.course?.name}</p>
-                <p><span className="font-medium">Day:</span> {reviewModal.timetable_slot?.day}</p>
-                <p><span className="font-medium">Slots:</span> {reviewModal.timetable_slot?.start_slot} – {reviewModal.timetable_slot?.end_slot}</p>
-                <p><span className="font-medium">By:</span> {reviewModal.changed_by_user?.full_name}</p>
+              <div className="bg-gray-50 rounded-lg p-3 space-y-2">
+                <div className="flex items-center flex-wrap gap-2">
+                  <span className={`badge text-xs ${CHANGE_LABELS[reviewModal.change_type]?.className || 'badge-gray'}`}>
+                    {CHANGE_LABELS[reviewModal.change_type]?.label || reviewModal.change_type}
+                  </span>
+                  <span className="badge badge-gray text-xs">{reviewModal.section_name}</span>
+                </div>
+                {renderChangeDetails(reviewModal)}
+                <p className="text-xs text-gray-500">
+                  Approving applies the change to the draft timetable. It is checked again for clashes first.
+                </p>
               </div>
 
               {/* Note */}
@@ -585,15 +638,17 @@ const TimetablePage = () => {
                   Cancel
                 </button>
                 <button
-                  onClick={() => handleReview('rejected')}
-                  className="flex-1 btn-danger flex items-center justify-center"
+                  onClick={() => handleReview(false)}
+                  disabled={reviewing}
+                  className="flex-1 btn-danger flex items-center justify-center disabled:opacity-50"
                 >
                   <XCircle className="w-4 h-4 mr-1.5" />
                   Reject
                 </button>
                 <button
-                  onClick={() => handleReview('approved')}
-                  className="flex-1 btn-success flex items-center justify-center"
+                  onClick={() => handleReview(true)}
+                  disabled={reviewing}
+                  className="flex-1 btn-success flex items-center justify-center disabled:opacity-50"
                 >
                   <CheckCircle className="w-4 h-4 mr-1.5" />
                   Approve

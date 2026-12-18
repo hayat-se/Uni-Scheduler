@@ -1,12 +1,21 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell } from 'lucide-react'
+import { Bell, Mail } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { formatDistanceToNow } from 'date-fns'
 
 const NotificationBell = () => {
-  const { user } = useAuth()
+  const { user, profile } = useAuth()
+  // Email copies of notifications (sent by the send-notification-email function)
+  const [emailOn, setEmailOn] = useState(true)
+  useEffect(() => { if (profile) setEmailOn(profile.email_notifications !== false) }, [profile])
+  const toggleEmail = async () => {
+    const next = !emailOn
+    setEmailOn(next)
+    const { error } = await supabase.from('users').update({ email_notifications: next }).eq('id', user.id)
+    if (error) setEmailOn(!next)
+  }
   const navigate = useNavigate()
   const [notifications, setNotifications] = useState([])
   const [open, setOpen] = useState(false)
@@ -84,16 +93,37 @@ const NotificationBell = () => {
   const typeIcon = (type) => {
     const icons = {
       timetable_published: '📅',
+      timetable_unpublished: '📅',
       timetable_change: '✏️',
+      timetable_change_requested: '📝',
+      timetable_change_reviewed: '✅',
       change_approved: '✅',
       change_rejected: '❌',
       course_assigned: '📚',
+      course_unassigned: '📚',
       leave_request: '🏖️',
+      leave_submitted: '🏖️',
+      leave_emergency: '🚑',
       leave_approved: '✅',
       leave_rejected: '❌',
+      leave_cancelled: '↩️',
+      class_missed: '⛔',
       makeup_assigned: '🔄',
+      makeup_requested: '🔄',
+      makeup_proposed: '🗓️',
+      makeup_scheduled: '🗓️',
+      makeup_accepted: '✅',
+      makeup_declined: '❌',
+      makeup_request_declined: '❌',
+      makeup_cancelled: '↩️',
       missed_hours_warning: '⚠️',
+      missed_hours_alert: '⚠️',
       missed_hours_critical: '🚨',
+      availability_refresh_requested: '🕑',
+      account_approved: '👋',
+      account_deactivated: '🔒',
+      registration_pending: '🧾',
+      autonomy_changed: '⚙️',
     }
     return icons[type] || '🔔'
   }
@@ -117,6 +147,10 @@ const NotificationBell = () => {
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
             <h3 className="text-sm font-semibold text-gray-900">Notifications</h3>
+            <button onClick={toggleEmail} title={emailOn ? 'Email copies are on' : 'Email copies are off'}
+              className={`ml-auto mr-3 text-xs flex items-center px-2 py-1 rounded-md border ${emailOn ? 'border-primary-200 text-primary-700 bg-primary-50' : 'border-gray-200 text-gray-500'}`}>
+              <Mail className="w-3.5 h-3.5 mr-1" /> Email {emailOn ? 'on' : 'off'}
+            </button>
             {unreadCount > 0 && (
               <button
                 onClick={markAllRead}

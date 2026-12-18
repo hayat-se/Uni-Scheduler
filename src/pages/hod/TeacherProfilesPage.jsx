@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { Users, Search, ChevronDown, ChevronUp, Calendar } from 'lucide-react'
+import { LEVELS, OWED, levelFor, slotHours } from '../../lib/hours'
 import LoadingSpinner from '../../components/LoadingSpinner'
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']
@@ -52,11 +53,33 @@ const TeacherProfilesPage = () => {
     }
   }
 
+  // The department's alert levels for the semester
+  const [thresholds, setThresholds] = useState(null)
+  useEffect(() => {
+    if (!selectedSemester || !profile?.department_id) return
+    supabase.from('missed_hours_config').select('warning_threshold, alert_threshold, critical_threshold')
+      .eq('department_id', profile.department_id).eq('semester_id', selectedSemester).maybeSingle()
+      .then(({ data }) => setThresholds(data || null))
+  }, [selectedSemester, profile])
+
+  const hoursToMakeUp = async (teacherId) => {
+    const { data: assignments } = await supabase.from('course_assignments').select('id')
+      .eq('teacher_id', teacherId).eq('semester_id', selectedSemester)
+    if (!assignments?.length) return 0
+    const { data: slots } = await supabase.from('timetable_slots').select('id, start_slot, end_slot')
+      .in('course_assignment_id', assignments.map(a => a.id))
+    if (!slots?.length) return 0
+    const { data: owed } = await supabase.from('class_attendance').select('timetable_slot_id')
+      .in('timetable_slot_id', slots.map(s => s.id)).in('status', OWED)
+    const hours = Object.fromEntries(slots.map(s => [s.id, slotHours(s)]))
+    return (owed || []).reduce((n, a) => n + (hours[a.timetable_slot_id] || 0), 0)
+  }
+
   const fetchTeacherDetails = async (teacherId) => {
     if (teacherDetails[teacherId]) return // already loaded
 
     try {
-      const [assignmentsRes, availabilityRes, attendanceRes] = await Promise.all([
+      const [assignmentsRes, availabilityRes, missedHours] = await Promise.all([
         // Course assignments
         supabase
           .from('course_assignments')
@@ -71,25 +94,8 @@ const TeacherProfilesPage = () => {
           .eq('teacher_id', teacherId)
           .eq('semester_id', selectedSemester),
 
-        // Missed hours
-        supabase
-          .from('class_attendance')
-          .select('status')
-          .eq('status', 'missed')
-          .in('timetable_slot_id',
-            (await supabase
-              .from('timetable_slots')
-              .select('id')
-              .in('course_assignment_id',
-                (await supabase
-                  .from('course_assignments')
-                  .select('id')
-                  .eq('teacher_id', teacherId)
-                  .eq('semester_id', selectedSemester)
-                ).data?.map(a => a.id) || []
-              )
-            ).data?.map(s => s.id) || []
-          ),
+        // Hours to make up: missed and cancelled classes not made up yet
+        hoursToMakeUp(teacherId),
       ])
 
       setTeacherDetails(prev => ({
@@ -97,7 +103,7 @@ const TeacherProfilesPage = () => {
         [teacherId]: {
           assignments: assignmentsRes.data || [],
           availability: availabilityRes.data || [],
-          missedHours: attendanceRes.data?.length || 0,
+          missedHours,
         }
       }))
     } catch (err) {
@@ -114,11 +120,10 @@ const TeacherProfilesPage = () => {
     }
   }
 
-  const getMissedHoursStatus = (missed) => {
-    if (missed >= 8) return { label: 'Critical', color: 'text-red-700 bg-red-100' }
-    if (missed >= 5) return { label: 'Alert', color: 'text-orange-700 bg-orange-100' }
-    if (missed >= 2) return { label: 'Warning', color: 'text-yellow-700 bg-yellow-100' }
-    return { label: 'On Track', color: 'text-green-700 bg-green-100' }
+  const STATUS_COLORS = ['text-green-700 bg-green-100', 'text-yellow-700 bg-yellow-100', 'text-orange-700 bg-orange-100', 'text-red-700 bg-red-100']
+  const getMissedHoursStatus = (hours) => {
+    const level = levelFor(hours, thresholds)
+    return { label: LEVELS[level].label, color: STATUS_COLORS[level] }
   }
 
   const isAvailable = (availability, day, slot) => {
@@ -227,7 +232,7 @@ const TeacherProfilesPage = () => {
                           </div>
                           <div className="bg-white rounded-lg border border-gray-200 p-3 text-center">
                             <p className="text-2xl font-bold text-gray-900">{details.missedHours}</p>
-                            <p className="text-xs text-gray-500 mt-0.5">Missed</p>
+                            <p className="text-xs text-gray-500 mt-0.5">Hours to make up</p>
                           </div>
                           <div className={`rounded-lg border p-3 text-center ${missedStatus.color}`}>
                             <p className="text-sm font-bold">{missedStatus.label}</p>

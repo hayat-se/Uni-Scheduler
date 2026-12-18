@@ -1,3 +1,4 @@
+import LoadingSpinner from '../components/LoadingSpinner'
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import {
@@ -11,7 +12,7 @@ import {
   X,
   UserCheck,
 } from 'lucide-react'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Suspense } from 'react'
 import NotificationBell from '../components/NotificationBell'
 import { supabase } from '../lib/supabase'
 
@@ -182,7 +183,9 @@ const HODLayout = () => {
         </header>
 
         <main className="flex-1 p-4 sm:p-6">
-          <Outlet />
+          <Suspense fallback={<div className="flex justify-center py-20"><LoadingSpinner size="lg" /></div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

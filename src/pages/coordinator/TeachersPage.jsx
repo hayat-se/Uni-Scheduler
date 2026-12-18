@@ -4,6 +4,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { Users, Search, ChevronDown, ChevronUp, Mail, Calendar } from 'lucide-react'
 import LoadingSpinner from '../../components/LoadingSpinner'
 import toast from 'react-hot-toast'
+import AvailabilityRequestPanel from '../../components/AvailabilityRequestPanel'
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']
 const SLOTS = [1,2,3,4,5,6,7,8,9]
@@ -91,6 +92,8 @@ const TeachersPage = () => {
         <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Teachers</h1>
         <p className="text-gray-500 text-sm mt-1">View teacher availability and course assignments</p>
       </div>
+
+      <AvailabilityRequestPanel profile={profile} semesterId={selectedSemester} />
 
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

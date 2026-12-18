@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { formatDateTime } from '../../lib/dates'
 import { CalendarCheck, Save, RotateCcw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { supabase } from '../../lib/supabase'
@@ -29,6 +30,16 @@ const AvailabilityPage = () => {
       })
       .catch(() => { toast.error('Failed to load semesters'); setLoading(false) })
   }, [profile])
+
+  // An open request from the Coordinator to review availability
+  const [refreshRequest, setRefreshRequest] = useState(null)
+  useEffect(() => {
+    if (!semesterId) return
+    supabase.from('availability_refresh_requests').select('deadline, message')
+      .eq('semester_id', semesterId).gt('deadline', new Date().toISOString())
+      .order('created_at', { ascending: false }).limit(1)
+      .then(({ data }) => setRefreshRequest(data?.[0] || null))
+  }, [semesterId])
 
   useEffect(() => {
     if (!semesterId || !profile?.id) return
@@ -105,6 +116,13 @@ const AvailabilityPage = () => {
           Mark the slots when you cannot teach. The Coordinator is warned before scheduling you then.
         </p>
       </div>
+
+      {refreshRequest && (
+        <div className="bg-blue-50 border border-blue-200 text-blue-900 rounded-xl px-4 py-3 text-sm">
+          The Coordinator asked you to review your availability by <strong>{formatDateTime(refreshRequest.deadline)}</strong>
+          {refreshRequest.message ? `: ${refreshRequest.message}` : '.'}
+        </div>
+      )}
 
       {semesters.length === 0 && !loading ? (
         <div className="bg-white rounded-xl border border-gray-200 p-12 text-center">

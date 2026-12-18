@@ -1,8 +1,10 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider } from './contexts/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import PublicRoute from './components/PublicRoute'
+import LoadingSpinner from './components/LoadingSpinner'
 
 // Auth Pages
 import LoginPage from './pages/auth/LoginPage'
@@ -12,36 +14,44 @@ import PendingApprovalPage from './pages/auth/PendingApprovalPage'
 
 // Admin Pages
 import AdminLayout from './layouts/AdminLayout'
-import AdminDashboard from './pages/admin/AdminDashboard'
-import DepartmentsPage from './pages/admin/DepartmentsPage'
-import UsersPage from './pages/admin/UsersPage'
-import AdminApprovalsPage from './pages/admin/ApprovalsPage'
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'))
+const DepartmentsPage = lazy(() => import('./pages/admin/DepartmentsPage'))
+const UsersPage = lazy(() => import('./pages/admin/UsersPage'))
+const AdminApprovalsPage = lazy(() => import('./pages/admin/ApprovalsPage'))
+const ActivityLogPage = lazy(() => import('./pages/admin/ActivityLogPage'))
 
 // HOD Pages
 import HODLayout from './layouts/HODLayout'
-import HODDashboard from './pages/hod/HODDashboard'
-import TimetablePage from './pages/hod/TimetablePage'
-import CourseAssignmentPage from './pages/hod/CourseAssignmentPage'
-import TeacherProfilesPage from './pages/hod/TeacherProfilesPage'
-import HODSettingsPage from './pages/hod/HODSettingsPage'
-import ApprovalsPage from './pages/hod/ApprovalsPage'
+const HODDashboard = lazy(() => import('./pages/hod/HODDashboard'))
+const TimetablePage = lazy(() => import('./pages/hod/TimetablePage'))
+const CourseAssignmentPage = lazy(() => import('./pages/hod/CourseAssignmentPage'))
+const TeacherProfilesPage = lazy(() => import('./pages/hod/TeacherProfilesPage'))
+const HODSettingsPage = lazy(() => import('./pages/hod/HODSettingsPage'))
+const ApprovalsPage = lazy(() => import('./pages/hod/ApprovalsPage'))
 
 // Coordinator Pages
 import CoordinatorLayout from './layouts/CoordinatorLayout'
-import CoordinatorDashboard from './pages/coordinator/CoordinatorDashboard'
-import CoordinatorTimetablePage from './pages/coordinator/TimetablePage'
-import SemestersPage from './pages/coordinator/SemestersPage'
-import SectionsPage from './pages/coordinator/SectionsPage'
-import CoursesPage from './pages/coordinator/CoursesPage'
-import RoomsPage from './pages/coordinator/RoomsPage'
-import TeachersPage from './pages/coordinator/TeachersPage'
-import CoordinatorApprovalsPage from './pages/coordinator/ApprovalsPage'
+const CoordinatorDashboard = lazy(() => import('./pages/coordinator/CoordinatorDashboard'))
+const CoordinatorTimetablePage = lazy(() => import('./pages/coordinator/TimetablePage'))
+const SemestersPage = lazy(() => import('./pages/coordinator/SemestersPage'))
+const SectionsPage = lazy(() => import('./pages/coordinator/SectionsPage'))
+const CoursesPage = lazy(() => import('./pages/coordinator/CoursesPage'))
+const RoomsPage = lazy(() => import('./pages/coordinator/RoomsPage'))
+const TeachersPage = lazy(() => import('./pages/coordinator/TeachersPage'))
+const CoordinatorApprovalsPage = lazy(() => import('./pages/coordinator/ApprovalsPage'))
+const GroupsPage = lazy(() => import('./pages/coordinator/GroupsPage'))
+const LeaveRequestsPage = lazy(() => import('./pages/coordinator/LeaveRequestsPage'))
+const CoordinatorMakeupPage = lazy(() => import('./pages/coordinator/MakeupPage'))
+const AttendancePage = lazy(() => import('./pages/coordinator/AttendancePage'))
+const MissedHoursPage = lazy(() => import('./pages/coordinator/MissedHoursPage'))
 
 // Teacher Pages
 import TeacherLayout from './layouts/TeacherLayout'
-import TeacherDashboard from './pages/teacher/TeacherDashboard'
-import MyTimetablePage from './pages/teacher/MyTimetablePage'
-import AvailabilityPage from './pages/teacher/AvailabilityPage'
+const TeacherDashboard = lazy(() => import('./pages/teacher/TeacherDashboard'))
+const MyTimetablePage = lazy(() => import('./pages/teacher/MyTimetablePage'))
+const AvailabilityPage = lazy(() => import('./pages/teacher/AvailabilityPage'))
+const LeavePage = lazy(() => import('./pages/teacher/LeavePage'))
+const TeacherMakeupPage = lazy(() => import('./pages/teacher/MakeupPage'))
 
 function App() {
   return (
@@ -72,6 +82,7 @@ function App() {
           }}
         />
         
+        <Suspense fallback={<LoadingSpinner fullScreen size="lg" />}>
         <Routes>
           {/* Public Routes */}
           <Route element={<PublicRoute />}>
@@ -88,6 +99,7 @@ function App() {
               <Route path="departments" element={<DepartmentsPage />} />
               <Route path="users" element={<UsersPage />} />
               <Route path="approvals" element={<AdminApprovalsPage />} />
+              <Route path="activity" element={<ActivityLogPage />} />
             </Route>
           </Route>
 
@@ -114,6 +126,11 @@ function App() {
               <Route path="courses" element={<CoursesPage />} />
               <Route path="rooms" element={<RoomsPage />} />
               <Route path="teachers" element={<TeachersPage />} />
+              <Route path="groups" element={<GroupsPage />} />
+              <Route path="leave" element={<LeaveRequestsPage />} />
+              <Route path="makeup" element={<CoordinatorMakeupPage />} />
+              <Route path="attendance" element={<AttendancePage />} />
+              <Route path="hours" element={<MissedHoursPage />} />
             </Route>
           </Route>
 
@@ -123,12 +140,15 @@ function App() {
               <Route index element={<TeacherDashboard />} />
               <Route path="timetable" element={<MyTimetablePage />} />
               <Route path="availability" element={<AvailabilityPage />} />
+              <Route path="leave" element={<LeavePage />} />
+              <Route path="makeup" element={<TeacherMakeupPage />} />
             </Route>
           </Route>
 
           {/* Default redirect */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </AuthProvider>
     </Router>
   )

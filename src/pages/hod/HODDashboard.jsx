@@ -27,13 +27,13 @@ const HODDashboard = () => {
     try {
       const deptId = profile.department_id
 
-      const [teachersRes, coursesRes, changesRes] = await Promise.all([
+      const [teachersRes, coursesRes, changesRes, pendingCountRes] = await Promise.all([
         supabase.from('users').select('*', { count: 'exact', head: true })
           .eq('department_id', deptId).eq('role', 'teacher').eq('is_active', true),
         supabase.from('courses').select('*', { count: 'exact', head: true })
           .eq('department_id', deptId).eq('is_active', true),
         supabase.from('timetable_changes').select(`
-          id, change_type, status, created_at,
+          id, change_type, status, created_at, section:sections(name),
           changed_by_user:users!timetable_changes_changed_by_fkey(full_name, title_prefix),
           timetable_slot:timetable_slots(
             day, start_slot, end_slot,
@@ -41,13 +41,14 @@ const HODDashboard = () => {
               course:courses(name, short_code)
             )
           )
-        `).eq('status', 'pending').limit(5),
+        `).eq('status', 'pending').order('created_at').limit(5),
+        supabase.from('timetable_changes').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
       ])
 
       setStats({
         totalTeachers: teachersRes.count || 0,
         totalCourses: coursesRes.count || 0,
-        pendingChanges: changesRes.data?.length || 0,
+        pendingChanges: pendingCountRes.count ?? changesRes.data?.length ?? 0,
         criticalTeachers: 0,
       })
       setPendingChanges(changesRes.data || [])
@@ -105,7 +106,7 @@ const HODDashboard = () => {
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-gray-100">
             <h2 className="text-base font-semibold text-gray-900">Pending Timetable Changes</h2>
-            <Link to="/hod/timetable" className="text-xs text-indigo-600 font-medium hover:underline">
+            <Link to="/hod/timetable?tab=changes" className="text-xs text-indigo-600 font-medium hover:underline">
               View all
             </Link>
           </div>
@@ -120,20 +121,20 @@ const HODDashboard = () => {
                 <div key={change.id} className="px-4 sm:px-6 py-3 flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium text-gray-900">
-                      {change.timetable_slot?.course_assignment?.course?.name || 'Timetable change'}
+                      {change.timetable_slot?.course_assignment?.course?.name || (change.change_type === 'bulk_delete' ? 'Clear the whole timetable' : 'New class')}
                     </p>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      By {change.changed_by_user?.full_name} ·{' '}
+                      {change.section?.name ? `${change.section.name} · ` : ''}By {change.changed_by_user?.full_name} ·{' '}
                       <span className={`font-medium ${
                         change.change_type === 'create' ? 'text-green-600' :
                         change.change_type === 'delete' ? 'text-red-600' : 'text-yellow-600'
                       }`}>
-                        {change.change_type}
+                        {{ create: 'add', update: 'change', delete: 'remove', bulk_delete: 'clear all' }[change.change_type] || change.change_type}
                       </span>
                     </p>
                   </div>
                   <Link
-                    to="/hod/timetable"
+                    to="/hod/timetable?tab=changes"
                     className="text-xs text-indigo-600 font-medium hover:underline ml-2"
                   >
                     Review

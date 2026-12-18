@@ -1,11 +1,12 @@
+import LoadingSpinner from '../components/LoadingSpinner'
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import {
   LayoutDashboard, CalendarDays, BookOpen,
   Users, DoorOpen, GraduationCap, UserCheck,
-  LogOut, Menu, X, Layers,
+  LogOut, Menu, X, Layers, UsersRound, CalendarX2, CalendarClock, ClipboardCheck, Gauge,
 } from 'lucide-react'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Suspense } from 'react'
 import NotificationBell from '../components/NotificationBell'
 import { supabase } from '../lib/supabase'
 
@@ -14,6 +15,8 @@ const CoordinatorLayout = () => {
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [pendingCount, setPendingCount] = useState(0)
+
+  const [leaveCount, setLeaveCount] = useState(0)
 
   useEffect(() => {
     if (profile?.department_id) fetchPendingCount()
@@ -27,6 +30,12 @@ const CoordinatorLayout = () => {
       .eq('role', 'teacher')
       .eq('is_active', false)
     setPendingCount(count || 0)
+    // Leave requests waiting for review (the table exists once the Phase 5 migration is applied)
+    const { count: leave } = await supabase
+      .from('leave_requests')
+      .select('*', { count: 'exact', head: true })
+      .eq('status', 'pending')
+    setLeaveCount(leave || 0)
   }
 
   const handleSignOut = async () => {
@@ -38,8 +47,13 @@ const CoordinatorLayout = () => {
     { name: 'Dashboard',      href: '/coordinator',                icon: LayoutDashboard, end: true },
     { name: 'Timetable',      href: '/coordinator/timetable',      icon: CalendarDays },
     { name: 'Approvals',      href: '/coordinator/approvals',      icon: UserCheck, badge: pendingCount },
+    { name: 'Leave Requests', href: '/coordinator/leave',          icon: CalendarX2, badge: leaveCount },
+    { name: 'Makeup Classes', href: '/coordinator/makeup',         icon: CalendarClock },
+    { name: 'Attendance',     href: '/coordinator/attendance',     icon: ClipboardCheck },
+    { name: 'Missed Hours',   href: '/coordinator/hours',          icon: Gauge },
     { name: 'Semesters',      href: '/coordinator/semesters',      icon: GraduationCap },
     { name: 'Sections',       href: '/coordinator/sections',       icon: Layers },
+    { name: 'Groups',         href: '/coordinator/groups',         icon: UsersRound },
     { name: 'Courses',        href: '/coordinator/courses',        icon: BookOpen },
     { name: 'Rooms',          href: '/coordinator/rooms',          icon: DoorOpen },
     { name: 'Teachers',       href: '/coordinator/teachers',       icon: Users },
@@ -157,7 +171,9 @@ const CoordinatorLayout = () => {
           </div>
         </header>
         <main className="flex-1 p-4 sm:p-6">
-          <Outlet />
+          <Suspense fallback={<div className="flex justify-center py-20"><LoadingSpinner size="lg" /></div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

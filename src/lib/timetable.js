@@ -43,3 +43,22 @@ export const buildColorMap = (codes) => {
   ;[...new Set(codes.filter(Boolean))].forEach((c, i) => { map[c] = COURSE_COLORS[i % COURSE_COLORS.length] })
   return map
 }
+
+// Splits one day's classes into blocks of overlapping classes. Classes of two
+// groups of a section can run at the same time, so a block may hold several
+// classes; a grid draws each block in one cell that spans the whole block.
+// Returns [{ start, end, items }] sorted by start slot.
+export const layoutDay = (slots) => {
+  const sorted = [...slots].sort((a, b) => a.start_slot - b.start_slot || a.end_slot - b.end_slot)
+  const blocks = []
+  for (const s of sorted) {
+    const last = blocks[blocks.length - 1]
+    if (last && s.start_slot <= last.end) {
+      last.items.push(s)
+      last.end = Math.max(last.end, s.end_slot)
+    } else {
+      blocks.push({ start: s.start_slot, end: s.end_slot, items: [s] })
+    }
+  }
+  return blocks
+}

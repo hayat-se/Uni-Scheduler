@@ -1,13 +1,16 @@
+import LoadingSpinner from '../components/LoadingSpinner'
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
-import { LayoutDashboard, CalendarDays, CalendarCheck, LogOut, Menu, X } from 'lucide-react'
-import { useState } from 'react'
+import { LayoutDashboard, CalendarDays, CalendarCheck, CalendarX2, CalendarClock, LogOut, Menu, X } from 'lucide-react'
+import { useState, Suspense } from 'react'
 import NotificationBell from '../components/NotificationBell'
 
 const navigation = [
   { name: 'Dashboard',    href: '/teacher',              icon: LayoutDashboard, end: true },
   { name: 'My Timetable', href: '/teacher/timetable',    icon: CalendarDays },
   { name: 'Availability', href: '/teacher/availability', icon: CalendarCheck },
+  { name: 'Leave',        href: '/teacher/leave',        icon: CalendarX2 },
+  { name: 'Makeup Classes', href: '/teacher/makeup',     icon: CalendarClock },
 ]
 
 const TeacherLayout = () => {
@@ -118,7 +121,9 @@ const TeacherLayout = () => {
           </div>
         </header>
         <main className="flex-1 p-4 sm:p-6">
-          <Outlet />
+          <Suspense fallback={<div className="flex justify-center py-20"><LoadingSpinner size="lg" /></div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

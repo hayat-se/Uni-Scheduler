@@ -1,3 +1,4 @@
+import LoadingSpinner from '../components/LoadingSpinner'
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import {
@@ -7,9 +8,9 @@ import {
   LogOut,
   Menu,
   X,
-  UserCheck,
+  UserCheck, ScrollText,
 } from 'lucide-react'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Suspense } from 'react'
 import NotificationBell from '../components/NotificationBell'
 import { supabase } from '../lib/supabase'
 
@@ -42,6 +43,7 @@ const AdminLayout = () => {
     { name: 'Departments', href: '/admin/departments',  icon: Building2 },
     { name: 'Users',       href: '/admin/users',        icon: Users },
     { name: 'Approvals',   href: '/admin/approvals',    icon: UserCheck, badge: pendingCount },
+    { name: 'Activity Log', href: '/admin/activity',    icon: ScrollText },
   ]
 
   return (
@@ -162,7 +164,9 @@ const AdminLayout = () => {
 
         {/* Page content */}
         <main className="flex-1 p-4 sm:p-6">
-          <Outlet />
+          <Suspense fallback={<div className="flex justify-center py-20"><LoadingSpinner size="lg" /></div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

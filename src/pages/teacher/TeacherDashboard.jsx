@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, CalendarDays, Clock, CalendarCheck, ChevronRight } from 'lucide-react'
+import { BookOpen, CalendarDays, Clock, CalendarCheck, ChevronRight, AlertTriangle, CalendarClock } from 'lucide-react'
+import { LEVELS } from '../../lib/hours'
 import toast from 'react-hot-toast'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
@@ -17,6 +18,9 @@ const TeacherDashboard = () => {
   const [schedule, setSchedule] = useState({ assignments: [], slots: [] })
   const [hasAvailability, setHasAvailability] = useState(true)
   const [loading, setLoading] = useState(true)
+  // Missed-hours level and makeup proposals waiting for an answer
+  const [hoursAlert, setHoursAlert] = useState(null)
+  const [proposals, setProposals] = useState(0)
 
   useEffect(() => {
     if (!profile?.department_id) return
@@ -33,6 +37,18 @@ const TeacherDashboard = () => {
           ])
           setSchedule(sched)
           setHasAvailability((avail.count || 0) > 0)
+          const slotIds = sched.slots.map(s => s.id)
+          const [alertRes, proposalRes] = await Promise.all([
+            supabase.from('missed_hours_alerts').select('level, outstanding_hours')
+              .eq('teacher_id', profile.id).eq('semester_id', current.id).maybeSingle(),
+            slotIds.length
+              ? supabase.from('makeup_classes').select('id', { count: 'exact', head: true })
+                  .in('original_slot_id', slotIds).eq('teacher_response', 'pending')
+                  .gt('recommendation_expires_at', new Date().toISOString())
+              : Promise.resolve({ count: 0 }),
+          ])
+          setHoursAlert(alertRes.data?.level > 0 ? alertRes.data : null)
+          setProposals(proposalRes.count || 0)
         }
       } catch {
         toast.error('Failed to load your dashboard')
@@ -75,6 +91,28 @@ const TeacherDashboard = () => {
           <span className="flex items-center">
             <CalendarCheck className="w-4 h-4 mr-2 flex-shrink-0" />
             You have not marked any unavailable slots for {semester.name}. Let the Coordinator know when you cannot teach.
+          </span>
+          <ChevronRight className="w-4 h-4 flex-shrink-0" />
+        </Link>
+      )}
+
+      {proposals > 0 && (
+        <Link to="/teacher/makeup"
+          className="flex items-center justify-between bg-blue-50 border border-blue-200 text-blue-900 rounded-xl px-4 py-3 text-sm hover:bg-blue-100">
+          <span className="flex items-center">
+            <CalendarClock className="w-4 h-4 mr-2 flex-shrink-0" />
+            The Coordinator proposed {proposals === 1 ? 'a makeup time' : `${proposals} makeup times`}. Accept or decline before it expires.
+          </span>
+          <ChevronRight className="w-4 h-4 flex-shrink-0" />
+        </Link>
+      )}
+
+      {hoursAlert && (
+        <Link to="/teacher/makeup"
+          className={`flex items-center justify-between rounded-xl px-4 py-3 text-sm border ${hoursAlert.level >= 3 ? 'bg-red-50 border-red-200 text-red-800' : hoursAlert.level === 2 ? 'bg-orange-50 border-orange-200 text-orange-800' : 'bg-yellow-50 border-yellow-200 text-yellow-800'}`}>
+          <span className="flex items-center">
+            <AlertTriangle className="w-4 h-4 mr-2 flex-shrink-0" />
+            {LEVELS[hoursAlert.level].label}: you have {hoursAlert.outstanding_hours} hour{hoursAlert.outstanding_hours === 1 ? '' : 's'} of classes to make up.
           </span>
           <ChevronRight className="w-4 h-4 flex-shrink-0" />
         </Link>

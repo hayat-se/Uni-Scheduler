@@ -103,8 +103,8 @@ const HODSettingsPage = () => {
       }))
 
       toast.success(enable
-        ? 'Coordinator autonomy enabled. Changes will publish immediately.'
-        : 'Coordinator autonomy revoked. Changes now require your approval.'
+        ? 'Coordinator autonomy enabled. The Coordinator now edits timetables directly.'
+        : 'Coordinator autonomy revoked. Timetable changes now come to you for approval.'
       )
       setShowConfirmModal(false)
     } catch (err) {
@@ -162,8 +162,8 @@ const HODSettingsPage = () => {
               <h2 className="text-base font-semibold text-gray-900">Coordinator Autonomy</h2>
               <p className="text-sm text-gray-500 mt-1">
                 {autonomyEnabled
-                  ? 'Coordinator can publish timetable changes immediately without your approval.'
-                  : 'All timetable changes by the Coordinator require your review and approval.'
+                  ? 'The Coordinator adds, changes and removes classes directly, without your approval.'
+                  : 'Each class the Coordinator adds, changes or removes waits for your approval under Timetable → Pending Changes. Publishing is still done by the Coordinator.'
                 }
               </p>
               {autonomyEnabled && settings?.autonomy_granted_at && (
@@ -197,12 +197,12 @@ const HODSettingsPage = () => {
           {autonomyEnabled ? (
             <div className="flex items-center">
               <ShieldCheck className="w-4 h-4 mr-2 flex-shrink-0" />
-              <span>Autonomy is <strong>ON</strong> — Coordinator changes publish immediately</span>
+              <span>Autonomy is <strong>ON</strong>: Coordinator changes apply immediately</span>
             </div>
           ) : (
             <div className="flex items-center">
               <Shield className="w-4 h-4 mr-2 flex-shrink-0" />
-              <span>Autonomy is <strong>OFF</strong> — You must approve all changes</span>
+              <span>Autonomy is <strong>OFF</strong>: you approve each timetable change</span>
             </div>
           )}
         </div>
@@ -224,9 +224,9 @@ const HODSettingsPage = () => {
                 <div className="text-sm text-yellow-800">
                   <p className="font-semibold mb-1">Please read before confirming</p>
                   <ul className="space-y-1 text-xs list-disc list-inside">
-                    <li>The Coordinator will be able to publish timetable changes <strong>immediately</strong></li>
+                    <li>The Coordinator&apos;s timetable changes will apply <strong>immediately</strong></li>
                     <li>You will <strong>not</strong> receive approval requests for changes</li>
-                    <li>You will still receive notifications about published changes</li>
+                    <li>You will still be notified when a timetable is published</li>
                     <li>You can revoke this permission at any time</li>
                   </ul>
                 </div>

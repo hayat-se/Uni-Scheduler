@@ -11,6 +11,7 @@ const CourseAssignmentPage = () => {
   const [courses, setCourses] = useState([])
   const [teachers, setTeachers] = useState([])
   const [sections, setSections] = useState([])
+  const [groups, setGroups] = useState([]) // special and prerequisite groups of the semester
   const [semesters, setSemesters] = useState([])
   const [selectedSemester, setSelectedSemester] = useState('')
   const [loading, setLoading] = useState(true)
@@ -21,6 +22,7 @@ const CourseAssignmentPage = () => {
     course_id: '',
     teacher_id: '',
     section_id: '',
+    special_group_id: '',
   })
   const [availabilityWarning, setAvailabilityWarning] = useState(false)
 
@@ -35,6 +37,7 @@ const CourseAssignmentPage = () => {
   useEffect(() => {
     if (selectedSemester) {
       fetchSections()
+      fetchGroups()
       fetchAssignments()
     }
   }, [selectedSemester])
@@ -92,13 +95,22 @@ const CourseAssignmentPage = () => {
     setSections(data || [])
   }
 
+  const fetchGroups = async () => {
+    const { data } = await supabase
+      .from('special_groups')
+      .select('id, name, type, section_id, student_count')
+      .eq('semester_id', selectedSemester)
+      .order('name')
+    setGroups(data || [])
+  }
+
   const fetchAssignments = async () => {
     setLoading(true)
     try {
       // Fetch assignments without nested joins
       const { data, error } = await supabase
         .from('course_assignments')
-        .select('id, created_at, course_id, teacher_id, section_id')
+        .select('id, created_at, course_id, teacher_id, section_id, special_group_id')
         .eq('semester_id', selectedSemester)
 
       if (error) throw error
@@ -112,9 +124,10 @@ const CourseAssignmentPage = () => {
       const courseIds  = [...new Set(data.map(a => a.course_id).filter(Boolean))]
       const teacherIds = [...new Set(data.map(a => a.teacher_id).filter(Boolean))]
       const sectionIds = [...new Set(data.map(a => a.section_id).filter(Boolean))]
+      const groupIds   = [...new Set(data.map(a => a.special_group_id).filter(Boolean))]
 
       // Fetch all in parallel
-      const [coursesRes, teachersRes, sectionsRes] = await Promise.all([
+      const [coursesRes, teachersRes, sectionsRes, groupsRes] = await Promise.all([
         courseIds.length > 0
           ? supabase.from('courses').select('id, name, short_code, credit_hours, course_type').in('id', courseIds)
           : { data: [] },
@@ -124,6 +137,9 @@ const CourseAssignmentPage = () => {
         sectionIds.length > 0
           ? supabase.from('sections').select('id, name').in('id', sectionIds)
           : { data: [] },
+        groupIds.length > 0
+          ? supabase.from('special_groups').select('id, name, type').in('id', groupIds)
+          : { data: [] },
       ])
 
       const coursesMap  = {}
@@ -132,12 +148,14 @@ const CourseAssignmentPage = () => {
       ;(coursesRes.data  || []).forEach(c => { coursesMap[c.id]  = c })
       ;(teachersRes.data || []).forEach(t => { teachersMap[t.id] = t })
       ;(sectionsRes.data || []).forEach(s => { sectionsMap[s.id] = s })
+      const groupsMap = Object.fromEntries((groupsRes.data || []).map(g => [g.id, g]))
 
       const enriched = data.map(a => ({
         ...a,
         course:  coursesMap[a.course_id]   || null,
         teacher: teachersMap[a.teacher_id] || null,
         section: sectionsMap[a.section_id] || null,
+        group:   groupsMap[a.special_group_id] || null,
       }))
 
       setAssignments(enriched)
@@ -163,17 +181,23 @@ const CourseAssignmentPage = () => {
     e.preventDefault()
     setSaving(true)
     try {
-      // Check for duplicate assignment
-      const { data: existing } = await supabase
+      // The same course once for the whole section, and once per group
+      let duplicateQuery = supabase
         .from('course_assignments')
         .select('id')
         .eq('course_id', formData.course_id)
         .eq('section_id', formData.section_id)
         .eq('semester_id', selectedSemester)
-        .maybeSingle()
+      duplicateQuery = formData.special_group_id
+        ? duplicateQuery.eq('special_group_id', formData.special_group_id)
+        : duplicateQuery.is('special_group_id', null)
+      const { data: existing, error: duplicateError } = await duplicateQuery.limit(1)
+      if (duplicateError) throw duplicateError
 
-      if (existing) {
-        toast.error('This course is already assigned to this section')
+      if (existing?.length) {
+        toast.error(formData.special_group_id
+          ? 'This course is already assigned to this group'
+          : 'This course is already assigned to this section')
         return
       }
 
@@ -183,6 +207,7 @@ const CourseAssignmentPage = () => {
           course_id: formData.course_id,
           teacher_id: formData.teacher_id,
           section_id: formData.section_id,
+          special_group_id: formData.special_group_id || null,
           semester_id: selectedSemester,
           assigned_by: profile.id,
         }])
@@ -191,7 +216,7 @@ const CourseAssignmentPage = () => {
 
       toast.success('Course assigned successfully!')
       setShowModal(false)
-      setFormData({ course_id: '', teacher_id: '', section_id: '' })
+      setFormData({ course_id: '', teacher_id: '', section_id: '', special_group_id: '' })
       setAvailabilityWarning(false)
       fetchAssignments()
     } catch (err) {
@@ -219,8 +244,10 @@ const CourseAssignmentPage = () => {
   const filtered = assignments.filter(a =>
     a.course?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
     a.teacher?.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    a.section?.name?.toLowerCase().includes(searchTerm.toLowerCase())
+    a.section?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    a.group?.name?.toLowerCase().includes(searchTerm.toLowerCase())
   )
+  const sectionGroups = groups.filter(g => g.section_id === formData.section_id)
 
   return (
     <div className="space-y-6">
@@ -311,7 +338,7 @@ const CourseAssignmentPage = () => {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-400">Section</span>
-                    <span>{a.section?.name}</span>
+                    <span>{a.section?.name}{a.group ? ` · ${a.group.name}` : ''}</span>
                   </div>
                 </div>
               </div>
@@ -345,7 +372,10 @@ const CourseAssignmentPage = () => {
                     <td className="px-6 py-4 text-sm text-gray-700">
                       {a.teacher?.title_prefix} {a.teacher?.full_name}
                     </td>
-                    <td className="px-6 py-4 text-sm text-gray-700">{a.section?.name}</td>
+                    <td className="px-6 py-4 text-sm text-gray-700">
+                      {a.section?.name}
+                      {a.group && <span className="ml-2 badge badge-gray text-xs">{a.group.name}</span>}
+                    </td>
                     <td className="px-6 py-4 text-right">
                       <button onClick={() => handleDelete(a.id)} className="text-red-500 hover:text-red-700">
                         <Trash2 className="w-4 h-4" />
@@ -418,7 +448,7 @@ const CourseAssignmentPage = () => {
                 <select
                   required
                   value={formData.section_id}
-                  onChange={(e) => setFormData({ ...formData, section_id: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, section_id: e.target.value, special_group_id: '' })}
                   className="input-field"
                 >
                   <option value="">Select section</option>
@@ -427,6 +457,26 @@ const CourseAssignmentPage = () => {
                   ))}
                 </select>
               </div>
+
+              {sectionGroups.length > 0 && (
+                <div>
+                  <label htmlFor="assign-group" className="block text-sm font-medium text-gray-700 mb-1.5">Taught to</label>
+                  <select
+                    id="assign-group"
+                    value={formData.special_group_id}
+                    onChange={(e) => setFormData({ ...formData, special_group_id: e.target.value })}
+                    className="input-field"
+                  >
+                    <option value="">The whole section</option>
+                    {sectionGroups.map(g => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} ({g.type === 'prerequisite' ? 'prerequisite' : 'special course'}{g.student_count ? `, ${g.student_count} students` : ''})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-gray-500 mt-1">A group&apos;s classes may run at the same time as another group&apos;s.</p>
+                </div>
+              )}
 
               <div className="flex space-x-3 pt-2 pb-2">
                 <button type="button" onClick={() => { setShowModal(false); setAvailabilityWarning(false) }} className="flex-1 btn-secondary">

@@ -75,3 +75,14 @@
     @apply bg-gray-100 text-gray-800;
   }
 }
+
+/* Touch screens: controls at least 44px tall, so they are easy to tap */
+@media (pointer: coarse) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger,
+  .btn-success,
+  .input-field {
+    min-height: 44px;
+  }
+}

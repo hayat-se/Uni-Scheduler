@@ -6,7 +6,7 @@ import { fetchSemesters, fetchTeacherSchedule } from '../../lib/teacherData'
 import { buildColorMap, COURSE_COLORS } from '../../lib/timetable'
 import TimetableGrid from '../../components/TimetableGrid'
 import LoadingSpinner from '../../components/LoadingSpinner'
-import { exportTimetablePdf } from '../../lib/pdfExport'
+import { exportTimetablePdf, courseTableRows } from '../../lib/pdfExport'
 
 const MyTimetablePage = () => {
   const { profile } = useAuth()
@@ -46,11 +46,24 @@ const MyTimetablePage = () => {
     const name = `${profile?.title_prefix || ''} ${profile?.full_name || ''}`.trim()
     try {
       await exportTimetablePdf({
-        title: `Timetable: ${name}`,
-        subtitle: [profile?.department?.name, semesterName],
+        title: `Teacher Timetable: ${name}`,
+        details: [profile?.department?.name, semesterName],
         slots,
         colorKey: (s) => s.course?.short_code,
-        cellLines: (s) => [s.course?.short_code, s.section?.name, s.room?.room_number],
+        cellLines: (s) => [s.course?.short_code, [s.section?.name, s.group?.name].filter(Boolean).join(' · '), s.room?.room_number],
+        table: {
+          columns: [
+            { header: 'Code', weight: 1 }, { header: 'Course', weight: 3 }, { header: 'Section', weight: 1.5 },
+            { header: 'Room(s)', weight: 1.6 }, { header: 'Periods / week', weight: 1.2 },
+          ],
+          rows: courseTableRows(slots, s => ({
+            key: s.course_assignment_id,
+            code: s.course?.short_code || '',
+            name: s.course?.name || '',
+            section: [s.section?.name, s.group?.name].filter(Boolean).join(' · '),
+            room: s.room?.room_number,
+          })).map(r => [r.code, r.name, r.section, [...r.rooms].join(', '), String(r.hours)]),
+        },
         fileName: `${name}_${semesterName}_timetable.pdf`,
       })
     } catch (err) {
@@ -103,7 +116,7 @@ const MyTimetablePage = () => {
               renderSlot={(s) => (
                 <>
                   <p className="font-semibold truncate">{s.course?.short_code}</p>
-                  <p className="truncate opacity-80">{s.section?.name}</p>
+                  <p className="truncate opacity-80">{[s.section?.name, s.group?.name].filter(Boolean).join(' · ')}</p>
                   <p className="truncate opacity-70">{s.room?.room_number}</p>
                 </>
               )}
@@ -133,7 +146,7 @@ const MyTimetablePage = () => {
                           <p className="font-medium text-gray-900">{a.course?.name}</p>
                           <p className="text-xs text-gray-500">{a.course?.short_code} · {a.course?.credit_hours} CH</p>
                         </td>
-                        <td className="px-5 py-3 text-gray-700">{a.section?.name}</td>
+                        <td className="px-5 py-3 text-gray-700">{[a.section?.name, a.group?.name].filter(Boolean).join(' · ')}</td>
                         <td className="px-5 py-3">
                           <span className={`badge ${a.course?.course_type === 'lab' ? 'badge-warning' : 'badge-info'}`}>
                             {a.course?.course_type}

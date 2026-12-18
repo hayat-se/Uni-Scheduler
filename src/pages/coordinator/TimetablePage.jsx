@@ -1,11 +1,27 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { CalendarDays, X, History, CheckCircle, XCircle, Trash2, AlertTriangle, Download } from 'lucide-react'
+import { CalendarDays, X, History, CheckCircle, XCircle, Trash2, AlertTriangle, Download, Clock, RefreshCw, ShieldCheck, Undo2, Redo2, Copy, BarChart3, Sparkles, Plus } from 'lucide-react'
 import LoadingSpinner from '../../components/LoadingSpinner'
+import TimetableStats from '../../components/TimetableStats'
+import CopyTimetableModal from '../../components/CopyTimetableModal'
+import AutoGenerateModal from '../../components/AutoGenerateModal'
 import toast from 'react-hot-toast'
-import { DAYS, SLOTS, COURSE_COLORS } from '../../lib/timetable'
-import { exportTimetablePdf } from '../../lib/pdfExport'
+import { DAYS, SLOTS, COURSE_COLORS, dayLabel, slotRangeLabel, layoutDay } from '../../lib/timetable'
+import { exportTimetablePdf, courseTableRows, pdfDate } from '../../lib/pdfExport'
+import { computeSectionStats } from '../../lib/timetableStats'
+import { planTimetableCopy } from '../../lib/timetableCopy'
+
+// The columns that describe a class, used to undo, redo and copy it
+const SLOT_FIELDS = ['section_id', 'day', 'start_slot', 'end_slot', 'room_id', 'course_assignment_id', 'slot_type']
+const pickSlot = (row) => ({ ...Object.fromEntries(SLOT_FIELDS.map(f => [f, row[f]])), is_published: false })
+
+// Undo and redo keep the last 20 operations
+const HISTORY_LIMIT = 20
+
+// Slots a course usually takes in one session (as pre-selected in the create form)
+const recommendedDuration = (course) =>
+  course?.course_type === 'lab' || course?.credit_hours === 1 ? 3 : 2
 
 const TimetablePage = () => {
   const { profile } = useAuth()
@@ -62,6 +78,30 @@ const TimetablePage = () => {
   const [showClearConfirm, setShowClearConfirm] = useState(false)
   const [clearing, setClearing] = useState(false)
 
+  // HOD approval: with autonomy off, changes are sent to the HOD as requests
+  const [autonomy, setAutonomy] = useState(true)
+  const [pendingChanges, setPendingChanges] = useState([]) // pending requests for the section
+  const [pendingModal, setPendingModal] = useState(null)   // request being viewed
+  const [withdrawing, setWithdrawing] = useState(false)
+
+  // Statistics: every class of the semester, each with its teacher
+  const [semesterSlots, setSemesterSlots] = useState([])
+  const [showStats, setShowStats] = useState(true)
+
+  // Undo and redo of changes saved directly (autonomy on)
+  const [undoStack, setUndoStack] = useState([])
+  const [redoStack, setRedoStack] = useState([])
+  const [historyBusy, setHistoryBusy] = useState(false)
+
+  // Copy the timetable to another section
+  const [showCopyModal, setShowCopyModal] = useState(false)
+
+  // Auto-generate (genetic algorithm service)
+  const [showGenerateModal, setShowGenerateModal] = useState(false)
+
+  // Times the section's teachers marked unavailable: { teacherId: Set of 'monday-3' }
+  const [unavailable, setUnavailable] = useState({})
+
   // Fetch semesters on component mount
   useEffect(() => {
     if (profile?.department_id) {
@@ -78,10 +118,14 @@ const TimetablePage = () => {
 
   // Fetch timetable when section changes
   useEffect(() => {
+    // Undo and redo belong to one section's timetable
+    setUndoStack([])
+    setRedoStack([])
     if (selectedSection) {
       fetchTimetable()
       fetchCourseAssignments()
       fetchRooms()
+      fetchApprovalState()
     } else {
       // Reset published state when no section is selected
       setIsPublished(false)
@@ -100,11 +144,50 @@ const TimetablePage = () => {
     calculateHeatmapData()
   }, [slotConflicts, timetableSlots])
 
+  // Reload the semester's classes for the statistics whenever the timetable changes
+  useEffect(() => {
+    if (!selectedSection || sections.length === 0) {
+      setSemesterSlots([])
+      return
+    }
+    let cancelled = false
+    loadValidationContext()
+      .then(ctx => { if (!cancelled) setSemesterSlots(ctx.slots) })
+      .catch(err => console.error('statistics:', err))
+    return () => { cancelled = true }
+  }, [timetableSlots, sections])
+
+  // Load the times the section's teachers cannot teach, for the course dropdowns
+  useEffect(() => {
+    const teacherIds = [...new Set(courseAssignments.map(a => a.teacher_id).filter(Boolean))]
+    if (!selectedSemester || teacherIds.length === 0) {
+      setUnavailable({})
+      return
+    }
+    let cancelled = false
+    supabase
+      .from('teacher_availability')
+      .select('teacher_id, day, slot_number')
+      .eq('semester_id', selectedSemester)
+      .eq('is_available', false)
+      .in('teacher_id', teacherIds)
+      .then(({ data, error }) => {
+        if (cancelled || error) return
+        const map = {}
+        ;(data || []).forEach(r => {
+          if (!map[r.teacher_id]) map[r.teacher_id] = new Set()
+          map[r.teacher_id].add(`${r.day}-${r.slot_number}`)
+        })
+        setUnavailable(map)
+      })
+    return () => { cancelled = true }
+  }, [courseAssignments, selectedSemester])
+
   const fetchSemesters = async () => {
     try {
       const { data, error } = await supabase
         .from('semesters')
-        .select('id, name')
+        .select('id, name, start_date, end_date')
         .eq('department_id', profile.department_id)
         .order('created_at', { ascending: false })
 
@@ -158,7 +241,7 @@ const TimetablePage = () => {
       // Fetch timetable slots for selected section (show all slots, not just published)
       const { data, error } = await supabase
         .from('timetable_slots')
-        .select('id, day, start_slot, end_slot, slot_type, is_published, room_id, course_assignment_id')
+        .select('id, day, start_slot, end_slot, slot_type, is_published, room_id, course_assignment_id, special_group_id')
         .eq('section_id', selectedSection)
 
       if (error) throw error
@@ -185,7 +268,7 @@ const TimetablePage = () => {
       if (assignmentIds.length > 0) {
         const { data: assignments } = await supabase
           .from('course_assignments')
-          .select('id, teacher_id, course_id')
+          .select('id, teacher_id, course_id, special_group_id')
           .in('id', assignmentIds)
 
         // Fetch teachers and courses
@@ -194,6 +277,7 @@ const TimetablePage = () => {
 
         let teachersMap = {}
         let coursesMap  = {}
+        let groupsMap   = {}
 
         if (teacherIds.length > 0) {
           const { data: teachers } = await supabase
@@ -211,11 +295,21 @@ const TimetablePage = () => {
           ;(courses || []).forEach(c => { coursesMap[c.id] = c })
         }
 
+        const groupIds = [...new Set((assignments || []).map(a => a.special_group_id).filter(Boolean))]
+        if (groupIds.length > 0) {
+          const { data: groups } = await supabase
+            .from('special_groups')
+            .select('id, name, type')
+            .in('id', groupIds)
+          ;(groups || []).forEach(g => { groupsMap[g.id] = g })
+        }
+
         ;(assignments || []).forEach(a => {
           assignmentsMap[a.id] = {
             ...a,
             teacher: teachersMap[a.teacher_id] || null,
             course:  coursesMap[a.course_id]   || null,
+            group:   groupsMap[a.special_group_id] || null,
           }
         })
       }
@@ -247,58 +341,47 @@ const TimetablePage = () => {
     }
   }
 
+  // A section's course assignments, each with its course and teacher
+  const loadAssignments = async (sectionId) => {
+    const { data, error } = await supabase
+      .from('course_assignments')
+      .select('id, course_id, teacher_id, special_group_id')
+      .eq('section_id', sectionId)
+    if (error) throw error
+    if (!data || data.length === 0) return []
+
+    const courseIds = [...new Set(data.map(a => a.course_id).filter(Boolean))]
+    const teacherIds = [...new Set(data.map(a => a.teacher_id).filter(Boolean))]
+    const groupIds = [...new Set(data.map(a => a.special_group_id).filter(Boolean))]
+    const [coursesRes, teachersRes, groupsRes] = await Promise.all([
+      courseIds.length
+        ? supabase.from('courses').select('id, name, short_code, credit_hours, course_type').in('id', courseIds)
+        : { data: [] },
+      teacherIds.length
+        ? supabase.from('users').select('id, full_name, title_prefix').in('id', teacherIds)
+        : { data: [] },
+      groupIds.length
+        ? supabase.from('special_groups').select('id, name, type, student_count').in('id', groupIds)
+        : { data: [] },
+    ])
+    if (coursesRes.error) throw coursesRes.error
+    if (teachersRes.error) throw teachersRes.error
+    if (groupsRes.error) throw groupsRes.error
+
+    const coursesMap = Object.fromEntries((coursesRes.data || []).map(c => [c.id, c]))
+    const teachersMap = Object.fromEntries((teachersRes.data || []).map(t => [t.id, t]))
+    const groupsMap = Object.fromEntries((groupsRes.data || []).map(g => [g.id, g]))
+    return data.map(a => ({
+      ...a,
+      courses: coursesMap[a.course_id] || null,
+      users: teachersMap[a.teacher_id] || null,
+      group: groupsMap[a.special_group_id] || null,
+    }))
+  }
+
   const fetchCourseAssignments = async () => {
     try {
-      const { data, error } = await supabase
-        .from('course_assignments')
-        .select('id, course_id, teacher_id')
-        .eq('section_id', selectedSection)
-
-      if (error) throw error
-
-      if (!data || data.length === 0) {
-        setCourseAssignments([])
-        return
-      }
-
-      // Fetch courses separately
-      const courseIds = [...new Set(data.map(a => a.course_id).filter(Boolean))]
-      
-      let coursesMap = {}
-      if (courseIds.length > 0) {
-        const { data: courses, error: coursesError } = await supabase
-          .from('courses')
-          .select('id, name, short_code, credit_hours, course_type')
-          .in('id', courseIds)
-        
-        if (coursesError) throw coursesError
-        
-        ;(courses || []).forEach(c => { coursesMap[c.id] = c })
-      }
-
-      // Fetch teachers separately
-      const teacherIds = [...new Set(data.map(a => a.teacher_id).filter(Boolean))]
-      
-      let teachersMap = {}
-      if (teacherIds.length > 0) {
-        const { data: teachers, error: teachersError } = await supabase
-          .from('users')
-          .select('id, full_name, title_prefix')
-          .in('id', teacherIds)
-        
-        if (teachersError) throw teachersError
-        
-        ;(teachers || []).forEach(t => { teachersMap[t.id] = t })
-      }
-
-      // Enrich assignments with course and teacher data
-      const enriched = data.map(a => ({
-        ...a,
-        courses: coursesMap[a.course_id] || null,
-        users: teachersMap[a.teacher_id] || null,
-      }))
-
-      setCourseAssignments(enriched)
+      setCourseAssignments(await loadAssignments(selectedSection))
     } catch (err) {
       console.error('fetchCourseAssignments error:', err)
       toast.error(`Failed to load course assignments: ${err.message}`)
@@ -323,36 +406,179 @@ const TimetablePage = () => {
     }
   }
 
-  const handleCellClick = (day, slotNum) => {
-    // Check if this is Friday Jumma Break
-    if (isFriday12to2(day, slotNum)) {
-      return
-    }
+  // ── HOD approval ────────────────────────────────────────────────────────
+  // With Coordinator autonomy off, the database refuses direct edits: each
+  // change is saved as a pending request that the HOD approves or rejects.
 
-    // A published timetable is read-only
+  const fetchApprovalState = async () => {
+    if (!selectedSection || !profile?.department_id) return
+    try {
+      const [settingsRes, pendingRes] = await Promise.all([
+        supabase
+          .from('department_settings')
+          .select('coordinator_autonomy')
+          .eq('department_id', profile.department_id)
+          .maybeSingle(),
+        supabase
+          .from('timetable_changes')
+          .select('id, change_type, timetable_slot_id, old_values, new_values, created_at')
+          .eq('section_id', selectedSection)
+          .eq('status', 'pending')
+          .order('created_at'),
+      ])
+      if (settingsRes.error) throw settingsRes.error
+      if (pendingRes.error) throw pendingRes.error
+      setAutonomy(!!settingsRes.data?.coordinator_autonomy)
+      setPendingChanges(pendingRes.data || [])
+    } catch (err) {
+      console.error('fetchApprovalState:', err)
+    }
+  }
+
+  const needsApproval = !autonomy
+  const pendingBySlot = Object.fromEntries(
+    pendingChanges.filter(c => c.timetable_slot_id).map(c => [c.timetable_slot_id, c])
+  )
+  const pendingClear = pendingChanges.find(c => c.change_type === 'bulk_delete') || null
+  const pendingGenerate = pendingChanges.find(c => c.change_type === 'auto_generate') || null
+  // A request that replaces the whole timetable blocks other edits until it is reviewed
+  const pendingReplace = pendingClear || pendingGenerate
+  const pendingReplaceMessage = pendingClear
+    ? 'A request to clear this timetable is waiting for HOD approval'
+    : 'A generated timetable for this section is waiting for HOD approval'
+
+  // Requested new classes, shaped like timetable slots so the grid can draw them
+  const pendingSlots = pendingChanges
+    .filter(c => c.change_type === 'create' && c.new_values?.day)
+    .map(c => {
+      const v = c.new_values
+      const a = courseAssignments.find(x => x.id === v.course_assignment_id)
+      return {
+        id: `pending-${c.id}`,
+        pendingChange: c,
+        day: v.day,
+        start_slot: v.start_slot,
+        end_slot: v.end_slot,
+        room_id: v.room_id,
+        course_assignment_id: v.course_assignment_id,
+        room: rooms.find(r => r.id === v.room_id) || null,
+        course_assignment: a ? { ...a, course: a.courses, teacher: a.users } : null,
+      }
+    })
+
+  // "SDA · Monday 10:30–12:25 · C-201" for a slot's values
+  const describeSlotValues = (v) => {
+    if (!v) return ''
+    const a = courseAssignments.find(x => x.id === v.course_assignment_id)
+    const room = rooms.find(r => r.id === v.room_id)
+    return [
+      a?.courses?.short_code,
+      v.day && v.start_slot ? `${dayLabel(v.day)} ${slotRangeLabel(v.start_slot, v.end_slot)}` : null,
+      room?.room_number,
+    ].filter(Boolean).join(' · ')
+  }
+
+  const describeRequest = (change) => {
+    const code = (v) => courseAssignments.find(x => x.id === v?.course_assignment_id)?.courses?.short_code || 'a class'
+    switch (change.change_type) {
+      case 'create': return `add ${code(change.new_values)}`
+      case 'update': return `change ${code(change.old_values)}`
+      case 'delete': return `remove ${code(change.old_values)}`
+      case 'bulk_delete': return 'clear the timetable'
+      case 'auto_generate': return `replace the timetable with a generated one (${change.new_values?.slot_count ?? '?'} classes)`
+      default: return 'change the timetable'
+    }
+  }
+
+  // Save a change as a request for the HOD
+  const requestChange = async (changeType, slotId, oldValues, newValues) => {
+    const change = {
+      section_id: selectedSection,
+      timetable_slot_id: slotId,
+      change_type: changeType,
+      old_values: oldValues,
+      new_values: newValues,
+      changed_by: profile.id,
+      status: 'pending',
+    }
+    const { error } = await supabase.from('timetable_changes').insert([change])
+    if (error) {
+      if (error.code === '23505') throw new Error('A request for this class is already waiting for HOD approval')
+      throw error
+    }
+    await fetchApprovalState()
+  }
+
+  const withdrawRequest = async (change) => {
+    setWithdrawing(true)
+    try {
+      const { data, error } = await supabase
+        .from('timetable_changes')
+        .delete()
+        .eq('id', change.id)
+        .eq('status', 'pending')
+        .select('id')
+      if (error) throw error
+      if (!data?.length) {
+        toast('The HOD has already reviewed this request')
+        await fetchTimetable()
+      } else {
+        toast.success('Request withdrawn')
+      }
+      setPendingModal(null)
+      await fetchApprovalState()
+    } catch (err) {
+      console.error('withdrawRequest:', err)
+      toast.error(`Failed to withdraw the request: ${err.message}`)
+    } finally {
+      setWithdrawing(false)
+    }
+  }
+
+  const refreshApproval = async () => {
+    await Promise.all([fetchTimetable(), fetchApprovalState()])
+  }
+
+  // A published timetable is read-only
+  const ensureEditable = () => {
     if (isPublished) {
       toast.error('This timetable is published. Unpublish it to make changes.')
+      return false
+    }
+    return true
+  }
+
+  // Click on a class: show its pending request, or edit it
+  const openSlot = (slot) => {
+    if (!ensureEditable()) return
+    const pending = slot.pendingChange || pendingBySlot[slot.id]
+    if (pending) {
+      setPendingModal(pending)
       return
     }
-
-    // Check if there's already a slot here
-    const existingSlot = getSlotForCell(day, slotNum)
-    if (existingSlot) {
-      // Open edit modal with existing slot data
-      const duration = existingSlot.end_slot - existingSlot.start_slot + 1
-      setEditForm({
-        slot_id: existingSlot.id,
-        course_assignment_id: existingSlot.course_assignment_id,
-        room_id: existingSlot.room_id,
-        day: existingSlot.day,
-        start_slot: existingSlot.start_slot,
-        duration: duration.toString()
-      })
-      setShowEditModal(true)
+    if (pendingReplace) {
+      toast.error(pendingReplaceMessage)
       return
     }
+    setEditForm({
+      slot_id: slot.id,
+      course_assignment_id: slot.course_assignment_id,
+      room_id: slot.room_id,
+      day: slot.day,
+      start_slot: slot.start_slot,
+      duration: (slot.end_slot - slot.start_slot + 1).toString()
+    })
+    setShowEditModal(true)
+  }
 
-    // Open create modal with pre-filled data
+  // Click on an empty cell (or "+" beside group classes): add a class there
+  const handleCellClick = (day, slotNum) => {
+    if (isFriday12to2(day, slotNum)) return
+    if (!ensureEditable()) return
+    if (pendingReplace) {
+      toast.error(pendingReplaceMessage)
+      return
+    }
     setCreateForm({
       course_assignment_id: '',
       room_id: '',
@@ -439,13 +665,20 @@ const TimetablePage = () => {
 
       const validationErrors = await validateSlot(slotData)
 
+      // Requested classes are not in the timetable yet, so check them here
+      const clashingRequest = pendingSlots.find(p =>
+        p.day === slotData.day && p.start_slot <= endSlot && p.end_slot >= startSlot)
+      if (clashingRequest) {
+        validationErrors.push(`A requested class (${describeSlotValues(clashingRequest.pendingChange.new_values)}) is already waiting for HOD approval at this time`)
+      }
+
       if (validationErrors.length > 0) {
         // Display all validation errors
         validationErrors.forEach(error => toast.error(error))
         setSubmitting(false)
         return
       }
-      
+
       // Determine slot_type based on course_type and credit_hours
       // Allowed values: 'theory_1ch', 'theory_2ch', 'theory_3ch', 'lab'
       let slotType = ''
@@ -478,6 +711,19 @@ const TimetablePage = () => {
         is_published: false
       }
 
+      const resetCreate = () => {
+        setShowCreateModal(false)
+        setCreateForm({ course_assignment_id: '', room_id: '', day: '', start_slot: '', duration: '' })
+      }
+
+      // Autonomy off: send the new class to the HOD instead of saving it
+      if (needsApproval) {
+        await requestChange('create', null, null, insertData)
+        toast.success('Sent to the HOD for approval')
+        resetCreate()
+        return
+      }
+
       // Insert into timetable_slots table
       const { data: insertedSlot, error } = await supabase
         .from('timetable_slots')
@@ -493,6 +739,7 @@ const TimetablePage = () => {
       // Log the creation to audit trail (non-blocking) - AFTER refresh so slot exists
       if (insertedSlot) {
         logTimetableChange('create', insertedSlot.id, null, insertData)
+        recordOperation({ kind: 'create', slot: { ...pickSlot(insertData), id: insertedSlot.id } })
       }
       
       // Show success toast
@@ -510,6 +757,7 @@ const TimetablePage = () => {
     } catch (err) {
       console.error('handleCreateSlot error:', err)
       toast.error(`Failed to create slot: ${err.message}`)
+      fetchApprovalState() // autonomy may have changed meanwhile
     } finally {
       setSubmitting(false)
     }
@@ -600,6 +848,12 @@ const TimetablePage = () => {
 
       const validationErrors = await validateSlot(slotData, editForm.slot_id)
 
+      const clashingRequest = pendingSlots.find(p =>
+        p.day === slotData.day && p.start_slot <= endSlot && p.end_slot >= startSlot)
+      if (clashingRequest) {
+        validationErrors.push(`A requested class (${describeSlotValues(clashingRequest.pendingChange.new_values)}) is already waiting for HOD approval at this time`)
+      }
+
       if (validationErrors.length > 0) {
         // Display all validation errors
         validationErrors.forEach(error => toast.error(error))
@@ -636,6 +890,15 @@ const TimetablePage = () => {
         slot_type: slotType
       }
 
+      // Autonomy off: send the change to the HOD instead of saving it
+      if (needsApproval) {
+        await requestChange('update', editForm.slot_id, oldSlot, updateData)
+        toast.success('Sent to the HOD for approval')
+        setShowEditModal(false)
+        setEditForm({ slot_id: '', course_assignment_id: '', room_id: '', day: '', start_slot: '', duration: '' })
+        return
+      }
+
       // Update timetable_slots table
       const { error } = await supabase
         .from('timetable_slots')
@@ -646,6 +909,12 @@ const TimetablePage = () => {
 
       // Log the update to audit trail (non-blocking)
       logTimetableChange('update', editForm.slot_id, oldSlot, updateData)
+      recordOperation({
+        kind: 'update',
+        slotId: editForm.slot_id,
+        before: pickSlot(oldSlot),
+        after: pickSlot({ ...oldSlot, ...updateData }),
+      })
 
       // Success - refresh the timetable grid
       await fetchTimetable()
@@ -666,6 +935,7 @@ const TimetablePage = () => {
     } catch (err) {
       console.error('handleUpdateSlot error:', err)
       toast.error(`Failed to update slot: ${err.message}`)
+      fetchApprovalState()
     } finally {
       setSubmitting(false)
     }
@@ -684,6 +954,16 @@ const TimetablePage = () => {
 
       if (fetchError) throw fetchError
 
+      // Autonomy off: ask the HOD to remove the class instead
+      if (needsApproval) {
+        await requestChange('delete', editForm.slot_id, oldSlot, null)
+        toast.success('Removal sent to the HOD for approval')
+        setShowDeleteConfirm(false)
+        setShowEditModal(false)
+        setEditForm({ slot_id: '', course_assignment_id: '', room_id: '', day: '', start_slot: '', duration: '' })
+        return
+      }
+
       // Log the deletion to audit trail BEFORE deleting (non-blocking)
       // We do this first because after deletion, the foreign key won't exist
       await logTimetableChange('delete', editForm.slot_id, oldSlot, null)
@@ -695,6 +975,7 @@ const TimetablePage = () => {
         .eq('id', editForm.slot_id)
 
       if (error) throw error
+      recordOperation({ kind: 'delete', slot: { ...pickSlot(oldSlot), id: oldSlot.id } })
 
       // Success - refresh the timetable grid
       await fetchTimetable()
@@ -716,6 +997,7 @@ const TimetablePage = () => {
     } catch (err) {
       console.error('handleDeleteSlot error:', err)
       toast.error(`Failed to delete slot: ${err.message}`)
+      fetchApprovalState()
     } finally {
       setSubmitting(false)
     }
@@ -729,8 +1011,7 @@ const TimetablePage = () => {
 
   const overlaps = (aStart, aEnd, bStart, bEnd) => !(aEnd < bStart || aStart > bEnd)
   const capitalizeDay = (day) => day.charAt(0).toUpperCase() + day.slice(1)
-  const slotTimeRange = (slot) =>
-    `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
+  const slotTimeRange = (slot) => slotRangeLabel(slot.start_slot, slot.end_slot)
 
   // All slots of the selected semester, each with its teacher and section name
   const loadValidationContext = async () => {
@@ -739,7 +1020,7 @@ const TimetablePage = () => {
 
     const { data: slots, error } = await supabase
       .from('timetable_slots')
-      .select('id, day, start_slot, end_slot, room_id, section_id, course_assignment_id')
+      .select('id, day, start_slot, end_slot, room_id, section_id, course_assignment_id, special_group_id')
       .in('section_id', sectionIds)
     if (error) throw error
 
@@ -789,15 +1070,19 @@ const TimetablePage = () => {
     }
   }
 
-  const validateSectionConflict = (ctx, sectionId, day, startSlot, endSlot, excludeSlotId = null) => {
+  // Two classes of a section clash unless both belong to groups, and different ones
+  const validateSectionConflict = (ctx, sectionId, groupId, day, startSlot, endSlot, excludeSlotId = null) => {
     const clash = ctx.slots.find(s =>
       s.id !== excludeSlotId && s.section_id === sectionId && s.day === day &&
-      overlaps(startSlot, endSlot, s.start_slot, s.end_slot))
+      overlaps(startSlot, endSlot, s.start_slot, s.end_slot) &&
+      !(groupId && s.special_group_id && s.special_group_id !== groupId))
     if (!clash) return null
     const sectionName = sections.find(s => s.id === sectionId)?.name || 'Section'
     return {
       type: 'section_conflict',
-      message: `Section ${sectionName} already has a class at ${capitalizeDay(day)} ${slotTimeRange(clash)}`
+      message: groupId && clash.special_group_id
+        ? `This group already has a class at ${capitalizeDay(day)} ${slotTimeRange(clash)}`
+        : `Section ${sectionName} already has a class at ${capitalizeDay(day)} ${slotTimeRange(clash)}`
     }
   }
 
@@ -931,7 +1216,7 @@ const TimetablePage = () => {
       validateTheory3CHRules(ctx, course_assignment_id, selectedSection, day, start_slot, end_slot, excludeSlotId),
       validateTeacherConflict(ctx, assignment.users, assignment.teacher_id, day, start_slot, end_slot, excludeSlotId),
       validateRoomConflict(ctx, room_id, day, start_slot, end_slot, excludeSlotId),
-      validateSectionConflict(ctx, selectedSection, day, start_slot, end_slot, excludeSlotId),
+      validateSectionConflict(ctx, selectedSection, assignment.special_group_id, day, start_slot, end_slot, excludeSlotId),
     ]
     checks.forEach(c => { if (c) errors.push(c.message) })
     return errors
@@ -956,6 +1241,21 @@ const TimetablePage = () => {
     const name = teacher ? `${teacher.title_prefix} ${teacher.full_name}` : 'This teacher'
     const slotsText = data.map(r => `S${r.slot_number}`).join(', ')
     return `${name} has marked ${capitalizeDay(day)} ${slotsText} as unavailable. You can still save this class.`
+  }
+
+  // Course dropdown text, marked when the teacher cannot teach at the chosen time
+  const courseOptionLabel = (assignment, day, startSlot) => {
+    const teacher = [assignment.users?.title_prefix, assignment.users?.full_name].filter(Boolean).join(' ')
+    const group = assignment.group ? ` [${assignment.group.name}]` : ''
+    const label = `${assignment.courses?.short_code}${group} - ${assignment.courses?.name} (${teacher})`
+    const blocked = unavailable[assignment.teacher_id]
+    const start = Number(startSlot)
+    if (!blocked || !day || !start) return label
+    const end = start + recommendedDuration(assignment.courses) - 1
+    for (let slot = start; slot <= end; slot++) {
+      if (blocked.has(`${day}-${slot}`)) return `${label} — teacher unavailable at this time`
+    }
+    return label
   }
 
   // Re-check the teacher's availability whenever the create or edit form changes
@@ -994,7 +1294,7 @@ const TimetablePage = () => {
         old_values: oldValues,
         new_values: newValues,
         changed_by: profile?.id,
-        status: 'approved' // For now, all changes are auto-approved (HOD approval workflow is Task 29)
+        status: 'approved' // A change made directly (autonomy on); requests go through requestChange()
       }
 
       // Insert audit log record (created_at is auto-generated by database)
@@ -1033,7 +1333,10 @@ const TimetablePage = () => {
           status,
           changed_by,
           timetable_slot_id,
-          users:changed_by (full_name, title_prefix)
+          reviewed_by,
+          review_note,
+          users:changed_by (full_name, title_prefix),
+          reviewer:reviewed_by (full_name, title_prefix)
         `)
         .eq('section_id', selectedSection)
         .order('created_at', { ascending: false })
@@ -1101,17 +1404,41 @@ const TimetablePage = () => {
   // Download the section's timetable as an A4 landscape PDF
   const handleExportPdf = async () => {
     const sectionName = sections.find(s => s.id === selectedSection)?.name || 'Section'
-    const semesterName = semesters.find(s => s.id === selectedSemester)?.name || ''
+    const semester = semesters.find(s => s.id === selectedSemester)
+    const semesterName = semester?.name || ''
+    const personName = (t) => (t ? `${t.title_prefix || ''} ${t.full_name}`.trim() : '')
     try {
       await exportTimetablePdf({
-        title: `${sectionName} Timetable`,
-        subtitle: [profile?.department?.name, isPublished ? semesterName : `${semesterName} (draft, not published)`],
+        title: `Class Timetable: ${sectionName}`,
+        details: [
+          profile?.department?.name,
+          semesterName,
+          semester?.start_date ? `${pdfDate(semester.start_date)} to ${pdfDate(semester.end_date)}` : null,
+        ],
+        status: isPublished ? null : 'DRAFT - NOT PUBLISHED',
         slots: timetableSlots,
         colorKey: (s) => s.course_assignment?.course?.short_code,
-        cellLines: (s) => {
-          const t = s.course_assignment?.teacher
-          return [s.course_assignment?.course?.short_code, t ? `${t.title_prefix || ''} ${t.full_name}`.trim() : '', s.room?.room_number]
+        cellLines: (s, { compact }) => {
+          const a = s.course_assignment
+          const code = a?.course?.short_code
+          if (compact) return [a?.group ? `${code} (${a.group.name})` : code, s.room?.room_number]
+          return [code, a?.group?.name, personName(a?.teacher), s.room?.room_number]
         },
+        table: {
+          columns: [
+            { header: 'Code', weight: 1 }, { header: 'Course', weight: 3 }, { header: 'For', weight: 1.6 },
+            { header: 'Teacher', weight: 2.4 }, { header: 'Room(s)', weight: 1.6 }, { header: 'Periods / week', weight: 1.2 },
+          ],
+          rows: courseTableRows(timetableSlots, s => ({
+            key: s.course_assignment_id,
+            code: s.course_assignment?.course?.short_code || '',
+            name: s.course_assignment?.course?.name || '',
+            group: s.course_assignment?.group?.name || 'Whole section',
+            teacher: personName(s.course_assignment?.teacher),
+            room: s.room?.room_number,
+          })).map(r => [r.code, r.name, r.group, r.teacher, [...r.rooms].join(', '), String(r.hours)]),
+        },
+        signatures: ['Prepared by (Coordinator)', 'Approved by (Head of Department)'],
         fileName: `${sectionName}_${semesterName}_timetable.pdf`,
       })
     } catch (err) {
@@ -1165,6 +1492,19 @@ const TimetablePage = () => {
 
   // Get a simple description of what changed
   const getChangeDescription = (change) => {
+    // Requests sent to the HOD (pending, or reviewed by the HOD)
+    if (change.status !== 'approved' || change.reviewed_by) {
+      const course = change.new_course || change.old_course
+      const what = {
+        create: `add ${course?.short_code || 'a class'}`,
+        update: `change ${course?.short_code || 'a class'}`,
+        delete: `remove ${course?.short_code || 'a class'}`,
+        bulk_delete: 'clear the timetable',
+        auto_generate: 'replace the timetable with a generated one',
+      }[change.change_type]
+      if (what) return `Request to ${what}`
+    }
+
     if (change.change_type === 'create') {
       const course = change.new_course
       return course 
@@ -1193,7 +1533,10 @@ const TimetablePage = () => {
     if (change.change_type === 'unpublish') return `Unpublished the timetable (${classes})`
     if (change.change_type === 'bulk_delete') return `Cleared the timetable (${classes} removed)`
     if (change.change_type === 'auto_generate') return `Auto-generated the timetable (${classes})`
-    if (change.change_type === 'duplicate') return `Copied the timetable from another section (${classes})`
+    if (change.change_type === 'duplicate') {
+      const from = change.new_values?.source_section_name || change.old_values?.source_section_name || 'another section'
+      return `Copied the timetable from ${from} (${classes})`
+    }
 
     return 'Made a change to the timetable'
   }
@@ -1211,11 +1554,21 @@ const TimetablePage = () => {
   }
   const getChangeBadge = (changeType) =>
     CHANGE_BADGES[changeType] || { label: 'CHANGED', className: 'bg-gray-100 text-gray-800' }
+  // Requests the HOD has not approved show their status instead
+  const getHistoryBadge = (change) =>
+    change.status === 'pending' ? { label: 'PENDING', className: 'bg-amber-100 text-amber-800' }
+      : change.status === 'rejected' ? { label: 'REJECTED', className: 'bg-red-100 text-red-800' }
+      : getChangeBadge(change.change_type)
 
   // Handle Publish Timetable
   const handlePublishTimetable = async () => {
     if (!selectedSection || timetableSlots.length === 0) {
       toast.error('No timetable to publish')
+      return
+    }
+
+    if (pendingChanges.length > 0) {
+      toast.error(`${pendingChanges.length} change request(s) are waiting for HOD approval. Publish after they are reviewed.`)
       return
     }
 
@@ -1227,7 +1580,7 @@ const TimetablePage = () => {
         if (slot) {
           const course = slot.course_assignment?.course
           const day = slot.day.charAt(0).toUpperCase() + slot.day.slice(1)
-          const timeRange = `${SLOTS[slot.start_slot - 1]?.label || slot.start_slot}-${SLOTS[slot.end_slot - 1]?.label || slot.end_slot}`
+          const timeRange = slotTimeRange(slot)
           conflictMessages.push({
             course: course?.short_code || 'Unknown',
             time: `${day} ${timeRange}`,
@@ -1263,18 +1616,9 @@ const TimetablePage = () => {
       // Log publish event to audit trail
       await logPublishEvent('publish')
 
-      // Send notifications to teachers and HOD (non-blocking)
-      const notificationCount = await sendPublishNotifications()
-
-      // Refresh timetable to show updated state
+      // The database notifies the section's teachers and the HOD
       await fetchTimetable()
-
-      // Show success message with notification count
-      if (notificationCount > 0) {
-        toast.success(`Timetable published successfully. ${notificationCount} notification(s) sent.`)
-      } else {
-        toast.success('Timetable published successfully')
-      }
+      toast.success('Timetable published. Its teachers and the HOD have been notified.')
 
       // Close warning dialog if it was open
       setShowPublishWarning(false)
@@ -1282,6 +1626,7 @@ const TimetablePage = () => {
     } catch (err) {
       console.error('publishTimetable error:', err)
       toast.error(`Failed to publish timetable: ${err.message}`)
+      fetchApprovalState()
     } finally {
       setPublishing(false)
     }
@@ -1357,102 +1702,6 @@ const TimetablePage = () => {
     }
   }
 
-  // Send notifications to teachers and HOD when timetable is published
-  const sendPublishNotifications = async () => {
-    try {
-      // Get section and semester information
-      const { data: section, error: sectionError } = await supabase
-        .from('sections')
-        .select('name, semester_id, semesters(name)')
-        .eq('id', selectedSection)
-        .single()
-
-      if (sectionError) throw sectionError
-
-      const sectionName = section?.name || 'Unknown Section'
-      const semesterName = section?.semesters?.name || 'Unknown Semester'
-
-      // Get all unique teachers assigned to courses in this timetable
-      const teacherIds = [...new Set(
-        timetableSlots
-          .map(slot => slot.course_assignment?.teacher_id)
-          .filter(Boolean)
-      )]
-
-      // Get HOD of the department
-      const { data: hod, error: hodError } = await supabase
-        .from('users')
-        .select('id')
-        .eq('department_id', profile.department_id)
-        .eq('role', 'hod')
-        .eq('is_active', true)
-        .maybeSingle()
-
-      if (hodError && hodError.code !== 'PGRST116') {
-        // PGRST116 is "no rows returned" - it's okay if there's no HOD
-        console.error('HOD query error:', hodError)
-      }
-
-      // Notification text
-      const title = 'Timetable published'
-      const body = `${sectionName} - ${semesterName}`
-
-      // Prepare notifications array
-      const notifications = []
-
-      // Add notifications for teachers (link to teacher timetable view)
-      if (teacherIds.length > 0) {
-        teacherIds.forEach(teacherId => {
-          notifications.push({
-            recipient_id: teacherId,
-            type: 'timetable_published',
-            title,
-            body,
-            link: '/teacher/timetable',
-            reference_id: selectedSection,
-            reference_type: 'section'
-          })
-        })
-      }
-
-      // Add notification for HOD (link to HOD timetable view)
-      if (hod?.id) {
-        notifications.push({
-          recipient_id: hod.id,
-          type: 'timetable_published',
-          title,
-          body,
-          link: `/hod/timetable?section=${selectedSection}`,
-          reference_id: selectedSection,
-          reference_type: 'section'
-        })
-      }
-
-      if (notifications.length === 0) {
-        console.log('No recipients found for notifications')
-        return 0
-      }
-
-      // Insert notification records
-      const { error: notificationError } = await supabase
-        .from('notifications')
-        .insert(notifications)
-
-      if (notificationError) {
-        // Log error but don't block publish operation
-        console.error('Notification insert error:', notificationError)
-        return 0
-      }
-
-      console.log(`Sent ${notifications.length} notification(s) for timetable publish`)
-      return notifications.length
-    } catch (err) {
-      // Gracefully handle notification errors without blocking publish
-      console.error('Failed to send publish notifications:', err)
-      return 0
-    }
-  }
-
   // Handle Clear All Slots
   const handleClearAllSlots = () => {
     if (!selectedSection || timetableSlots.length === 0) {
@@ -1465,6 +1714,11 @@ const TimetablePage = () => {
       return
     }
 
+    if (pendingReplace) {
+      toast.error(pendingReplaceMessage)
+      return
+    }
+
     setShowClearConfirm(true)
   }
 
@@ -1473,6 +1727,21 @@ const TimetablePage = () => {
     setClearing(true)
     try {
       const slotCount = timetableSlots.length
+
+      // Autonomy off: ask the HOD to clear the timetable instead
+      if (needsApproval) {
+        await requestChange('bulk_delete', null, {
+          section_id: selectedSection,
+          section_name: sections.find(s => s.id === selectedSection)?.name || 'Unknown',
+          slot_count: slotCount,
+        }, null)
+        toast.success('Request to clear the timetable sent to the HOD')
+        setShowClearConfirm(false)
+        return
+      }
+
+      // Keep the classes so the clear can be undone
+      const removed = timetableSlots.map(s => ({ ...pickSlot({ ...s, section_id: selectedSection }), id: s.id }))
 
       // Log BEFORE deleting to avoid foreign key constraint issues
       await logBulkDeletionEvent(slotCount)
@@ -1484,6 +1753,7 @@ const TimetablePage = () => {
         .eq('section_id', selectedSection)
 
       if (error) throw error
+      recordOperation({ kind: 'clear', slots: removed })
 
       // Refresh timetable to show empty grid
       await fetchTimetable()
@@ -1496,6 +1766,7 @@ const TimetablePage = () => {
     } catch (err) {
       console.error('clearAllSlots error:', err)
       toast.error(`Failed to clear slots: ${err.message}`)
+      fetchApprovalState()
     } finally {
       setClearing(false)
     }
@@ -1534,6 +1805,311 @@ const TimetablePage = () => {
     } catch (err) {
       console.error('Failed to log bulk deletion event:', err)
     }
+  }
+
+  // ── Undo and redo ───────────────────────────────────────────────────────
+  // Each change saved directly is kept as an operation: create, update, delete
+  // or clear. Undo applies it backwards and redo applies it again; both go
+  // through the same rule checks as a manual edit and are logged to history.
+
+  const recordOperation = (op) => {
+    setUndoStack(prev => [...prev, op].slice(-HISTORY_LIMIT))
+    setRedoStack([])
+  }
+
+  const describeOperation = (op) => {
+    const what = (v) => describeSlotValues(v) || 'a class'
+    switch (op.kind) {
+      case 'create': return `add ${what(op.slot)}`
+      case 'update': return `change ${what(op.before)}`
+      case 'delete': return `remove ${what(op.slot)}`
+      case 'clear': return `clear the timetable (${op.slots.length} classes)`
+      default: return 'the last change'
+    }
+  }
+
+  // A class that is created again gets a new id: update every operation that refers to it
+  const remapIds = (ops, idMap) => ops.map(op => {
+    const id = (x) => idMap[x] || x
+    if (op.kind === 'update') return { ...op, slotId: id(op.slotId) }
+    if (op.kind === 'clear') return { ...op, slots: op.slots.map(s => ({ ...s, id: id(s.id) })) }
+    return { ...op, slot: { ...op.slot, id: id(op.slot.id) } }
+  })
+
+  // Create classes again after checking them. Returns { idMap: { oldId: newId }, leftOut }.
+  // With `partial` (undoing a clear), a class that now breaks a rule is left out
+  // instead of stopping the whole undo; the others are restored.
+  const restoreSlots = async (slots, partial = false) => {
+    const ctx = await loadValidationContext()
+    const restorable = []
+    const leftOut = []
+    for (const s of slots) {
+      const errors = await validateSlot(s, null, ctx)
+      if (errors.length) {
+        if (!partial) throw new Error(errors[0])
+        leftOut.push({ slot: s, reason: errors[0] })
+        continue
+      }
+      restorable.push(s)
+      ctx.slots.push({
+        ...s,
+        id: `restoring-${s.id}`,
+        teacher_id: courseAssignments.find(a => a.id === s.course_assignment_id)?.teacher_id || null,
+        section_name: sections.find(x => x.id === s.section_id)?.name,
+      })
+    }
+    if (restorable.length === 0) throw new Error(leftOut[0]?.reason || 'There is nothing to restore')
+    const rows = restorable.map(pickSlot)
+    const { data, error } = await supabase.from('timetable_slots').insert(rows).select('id')
+    if (error) throw error
+    const idMap = {}
+    ;(data || []).forEach((row, i) => {
+      idMap[restorable[i].id] = row.id
+      logTimetableChange('create', row.id, null, rows[i])
+    })
+    return { idMap, leftOut }
+  }
+
+  const removeSlot = async (slot) => {
+    await logTimetableChange('delete', slot.id, pickSlot(slot), null) // log first: the row is about to go
+    const { data, error } = await supabase.from('timetable_slots').delete().eq('id', slot.id).select('id')
+    if (error) throw error
+    if (!data?.length) throw new Error('This class is no longer in the timetable')
+  }
+
+  const changeSlot = async (slotId, values) => {
+    const errors = await validateSlot(values, slotId)
+    if (errors.length) throw new Error(errors[0])
+    const { data: current, error: readError } = await supabase
+      .from('timetable_slots').select('*').eq('id', slotId).maybeSingle()
+    if (readError) throw readError
+    if (!current) throw new Error('This class is no longer in the timetable')
+    const update = Object.fromEntries(SLOT_FIELDS.filter(f => f !== 'section_id').map(f => [f, values[f]]))
+    const { error } = await supabase.from('timetable_slots').update(update).eq('id', slotId)
+    if (error) throw error
+    logTimetableChange('update', slotId, current, update)
+  }
+
+  // Apply an operation backwards (undo) or forwards (redo).
+  // Returns the ids of re-created classes and any class that could not be restored.
+  const applyOperation = async (op, direction) => {
+    const undo = direction === 'undo'
+    const nothing = { idMap: {}, leftOut: [] }
+    if (op.kind === 'update') {
+      await changeSlot(op.slotId, undo ? op.before : op.after)
+      return nothing
+    }
+    if (op.kind === 'clear') {
+      if (undo) return restoreSlots(op.slots, true)
+      await logBulkDeletionEvent(op.slots.length)
+      const { error } = await supabase.from('timetable_slots').delete().in('id', op.slots.map(s => s.id))
+      if (error) throw error
+      return nothing
+    }
+    // create, delete: one of them adds the class back, the other removes it
+    const addsBack = (op.kind === 'create') !== undo
+    if (addsBack) return restoreSlots([op.slot])
+    await removeSlot(op.slot)
+    return nothing
+  }
+
+  const canUseHistory = !needsApproval && !isPublished && pendingChanges.length === 0
+  const historyOffReason = needsApproval
+    ? 'Undo is off while changes need HOD approval: withdraw a request instead'
+    : isPublished
+      ? 'Unpublish the timetable to make changes'
+      : 'Undo is paused while requests are waiting for HOD approval'
+
+  const stepHistory = async (direction) => {
+    const from = direction === 'undo' ? undoStack : redoStack
+    if (!from.length || historyBusy || !canUseHistory) return
+    const op = from[from.length - 1]
+    setHistoryBusy(true)
+    try {
+      const { idMap, leftOut } = await applyOperation(op, direction)
+      // A class that could not be restored is no longer part of the operation
+      const kept = leftOut.length ? { ...op, slots: op.slots.filter(s => idMap[s.id]) } : op
+      const rest = remapIds(from.slice(0, -1), idMap)
+      const moved = remapIds([kept], idMap)[0]
+      if (direction === 'undo') {
+        setUndoStack(rest)
+        setRedoStack(prev => remapIds([...prev, moved], idMap))
+      } else {
+        setRedoStack(rest)
+        setUndoStack(prev => remapIds([...prev, moved], idMap).slice(-HISTORY_LIMIT))
+      }
+      const done = `${direction === 'undo' ? 'Undone' : 'Redone'}: ${describeOperation(op)}`
+      if (leftOut.length === 0) {
+        toast.success(done)
+      } else {
+        toast(
+          <div className="text-sm">
+            <p>{done}. {leftOut.length} of {op.slots.length} classes were left out because they now break a rule:</p>
+            <ul className="list-disc ml-4 mt-1">
+              {leftOut.map((l, i) => <li key={i}>{describeSlotValues(l.slot)}: {l.reason}</li>)}
+            </ul>
+          </div>,
+          { icon: '⚠️', duration: 10000 }
+        )
+      }
+    } catch (err) {
+      console.error(`${direction}:`, err)
+      toast.error(`Could not ${direction}: ${err.message}`)
+      fetchApprovalState()
+    } finally {
+      await fetchTimetable()
+      setHistoryBusy(false)
+    }
+  }
+
+  // Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes (not while typing or in a dialog)
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return
+      if (showCreateModal || showEditModal || showCopyModal || showGenerateModal || showHistoryModal || showClearConfirm || showPublishWarning || pendingModal) return
+      const key = e.key.toLowerCase()
+      if (key === 'z' && !e.shiftKey) { e.preventDefault(); stepHistory('undo') }
+      else if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); stepHistory('redo') }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  // ── Copy the timetable to another section ───────────────────────────────
+
+  const copyTargets = sections.filter(s => s.id !== selectedSection)
+
+  // Check every class against the target section (see lib/timetableCopy.js)
+  const planCopy = async (targetId) => {
+    const target = sections.find(s => s.id === targetId)
+    const [ctx, assignments, slotsRes, pendingRes] = await Promise.all([
+      loadValidationContext(),
+      loadAssignments(targetId),
+      supabase.from('timetable_slots').select('id, is_published').eq('section_id', targetId),
+      supabase.from('timetable_changes').select('id, change_type, new_values')
+        .eq('section_id', targetId).eq('status', 'pending'),
+    ])
+    if (slotsRes.error) throw slotsRes.error
+    if (pendingRes.error) throw pendingRes.error
+
+    const pending = pendingRes.data || []
+    const blocked = (slotsRes.data || []).some(s => s.is_published)
+      ? `${target.name}'s timetable is published. Unpublish it before copying classes into it.`
+      : pending.some(c => c.change_type === 'bulk_delete')
+        ? `A request to clear ${target.name}'s timetable is waiting for HOD approval.`
+        : null
+
+    // Classes already requested for the target count as taken
+    const requested = pending
+      .filter(c => c.change_type === 'create' && c.new_values?.day)
+      .map(c => ({
+        ...c.new_values,
+        id: `pending-${c.id}`,
+        section_id: targetId,
+        section_name: target.name,
+        teacher_id: assignments.find(a => a.id === c.new_values.course_assignment_id)?.teacher_id || null,
+      }))
+
+    const plan = planTimetableCopy({
+      sourceSlots: timetableSlots,
+      targetSectionId: targetId,
+      targetSectionName: target.name,
+      targetAssignments: assignments,
+      semesterSlots: [...ctx.slots, ...requested],
+      rooms,
+    })
+    return { ...plan, target, existingCount: (slotsRes.data || []).length, blocked }
+  }
+
+  const executeCopy = async (plan) => {
+    const { target, planned, skipped } = plan
+    const source = sections.find(s => s.id === selectedSection)
+    const rows = planned.map(p => p.values)
+    const n = rows.length
+    const classesText = `${n} class${n === 1 ? '' : 'es'}`
+
+    if (needsApproval) {
+      // Each copied class becomes a request the HOD approves on its own
+      const { error } = await supabase.from('timetable_changes').insert(rows.map(values => ({
+        section_id: target.id,
+        timetable_slot_id: null,
+        change_type: 'create',
+        old_values: null,
+        new_values: values,
+        changed_by: profile.id,
+        status: 'pending',
+      })))
+      if (error) throw error
+      toast.success(`${classesText} sent to the HOD for approval`)
+    } else {
+      const { error } = await supabase.from('timetable_slots').insert(rows)
+      if (error) throw error
+      const { error: logError } = await supabase.from('timetable_changes').insert([{
+        section_id: target.id,
+        timetable_slot_id: null,
+        change_type: 'duplicate',
+        old_values: { source_section_id: selectedSection, source_section_name: source?.name },
+        new_values: { slot_count: n, skipped: skipped.length, source_section_name: source?.name },
+        changed_by: profile.id,
+        status: 'approved',
+      }])
+      if (logError) console.error('copy log:', logError)
+      toast.success(`Copied ${classesText} to ${target.name}${skipped.length ? ` (${skipped.length} left out)` : ''}`)
+    }
+    setShowCopyModal(false)
+    setSelectedSection(target.id) // show the copied timetable
+  }
+
+  // ── Auto-generate ───────────────────────────────────────────────────────
+
+  const generateBlocked = isPublished
+    ? 'This timetable is published. Unpublish it before generating a new one.'
+    : pendingChanges.length > 0
+      ? 'Requests for this timetable are waiting for HOD approval. Generate after they are reviewed or withdrawn.'
+      : courseAssignments.length === 0
+        ? 'No courses are assigned to this section yet. The HOD assigns them on the Course Assignment page.'
+        : rooms.length === 0
+          ? 'The department has no active rooms. Add rooms first.'
+          : null
+
+  // Replace the section's classes with the generated ones (or ask the HOD to)
+  const applyGenerated = async (result) => {
+    const slots = result.slots.map(({ course_assignment_id, room_id, day, start_slot, end_slot, slot_type }) =>
+      ({ course_assignment_id, room_id, day, start_slot, end_slot, slot_type }))
+    const generator = {
+      seed: result.stats?.seed ?? null,
+      generations: result.stats?.generations ?? null,
+      elapsed_ms: result.stats?.elapsed_ms ?? null,
+      soft_penalty: result.soft_penalty ?? null,
+    }
+    if (needsApproval) {
+      const { error } = await supabase.from('timetable_changes').insert([{
+        section_id: selectedSection,
+        timetable_slot_id: null,
+        change_type: 'auto_generate',
+        old_values: { slot_count: timetableSlots.length },
+        new_values: { slot_count: slots.length, slots, generator },
+        changed_by: profile.id,
+        status: 'pending',
+      }])
+      if (error) {
+        if (error.code === '23505') throw new Error('A generated timetable for this section is already waiting for HOD approval')
+        throw error
+      }
+      toast.success(`Generated timetable (${slots.length} classes) sent to the HOD for approval`)
+    } else {
+      const { data: count, error } = await supabase.rpc('replace_section_timetable', {
+        p_section: selectedSection, p_slots: slots, p_meta: generator,
+      })
+      if (error) throw error
+      toast.success(`Timetable generated: ${count ?? slots.length} classes`)
+    }
+    setShowGenerateModal(false)
+    // The old classes are gone, so earlier steps cannot be undone
+    setUndoStack([])
+    setRedoStack([])
+    await refreshApproval()
   }
 
   // Validate all displayed slots for conflict highlighting
@@ -1616,16 +2192,127 @@ const TimetablePage = () => {
   }
 
   // Helper to find slot data for a given day and slot number
-  const getSlotForCell = (day, slotNum) => {
-    return timetableSlots.find(s =>
-      s.day === day &&
-      slotNum >= s.start_slot &&
-      slotNum <= s.end_slot
+  // (real classes first, then classes requested from the HOD)
+  // One class in the grid. Several can share a cell when groups run in parallel.
+  const renderClassCard = (slotData) => {
+    const course = slotData.course_assignment?.course
+    const teacher = slotData.course_assignment?.teacher
+    const group = slotData.course_assignment?.group
+    const key = slotData.id
+
+    // A requested class, not in the timetable until the HOD approves it
+    if (slotData.pendingChange) {
+      return (
+        <div
+          key={key}
+          className="rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 text-amber-900 p-1.5 text-xs cursor-pointer hover:bg-amber-100 transition-colors"
+          onClick={() => openSlot(slotData)}
+          title="Requested: waiting for HOD approval"
+        >
+          <p className="font-semibold truncate">{course?.short_code || 'Class'}</p>
+          {group && <p className="truncate text-[10px] font-medium">{group.name}</p>}
+          <p className="truncate opacity-80">{teacher?.title_prefix} {teacher?.full_name}</p>
+          <p className="truncate opacity-70">{slotData.room?.room_number}</p>
+          <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 truncate">Pending HOD approval</p>
+        </div>
+      )
+    }
+
+    const colorClass = colorMap[course?.short_code] || COURSE_COLORS[0]
+    const conflicts = slotConflicts[slotData.id] || []
+    const hasConflicts = conflicts.length > 0
+    const request = pendingBySlot[slotData.id]
+
+    return (
+      <div
+        key={key}
+        className={`rounded-lg border p-1.5 text-xs cursor-pointer hover:opacity-80 transition-opacity relative ${colorClass} ${hasConflicts ? 'border-red-500 border-2' : ''} ${request ? 'ring-2 ring-amber-400 ring-offset-1' : ''}`}
+        onClick={() => openSlot(slotData)}
+        title={[...conflicts, request ? 'A change is waiting for HOD approval' : null].filter(Boolean).join('\n')}
+      >
+        {hasConflicts && (
+          <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+            {conflicts.length}
+          </span>
+        )}
+        <p className="font-semibold truncate">{course?.short_code}</p>
+        {group && <p className="truncate text-[10px] font-medium">{group.name}</p>}
+        <p className="truncate opacity-80">{teacher?.title_prefix} {teacher?.full_name}</p>
+        <p className="truncate opacity-70">{slotData.room?.room_number}</p>
+        {request && (
+          <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 truncate">
+            {request.change_type === 'delete' ? 'Removal pending' : 'Change pending'}
+          </p>
+        )}
+      </div>
     )
   }
 
-  // Helper to check if this is the starting slot (for colSpan rendering)
-  const isSlotStart = (slot, slotNum) => slot?.start_slot === slotNum
+  // The cells of one day's row: each block of overlapping classes is one cell
+  const renderDayCells = (day) => {
+    const blocks = layoutDay([...timetableSlots, ...pendingSlots].filter(s => s.day === day))
+    const jummaFree = day !== 'friday' || !blocks.some(b => b.start <= 6 && b.end >= 5)
+    const cells = []
+    for (let n = 1; n <= SLOTS.length; n++) {
+      if (isFriday12to2(day, n) && (jummaFree || showHeatmap)) {
+        if (n === 5) {
+          cells.push(
+            <td key={n} colSpan={2} className="px-2 py-2 text-center border-r border-gray-200 bg-green-50">
+              <span className="text-xs text-green-700 font-medium">Jumma Break</span>
+            </td>
+          )
+        }
+        continue
+      }
+
+      if (showHeatmap) {
+        const conflictCount = heatmapData[`${day}-${n}`] || 0
+        cells.push(
+          <td key={n} className={`px-2 py-2 border-r border-gray-200 min-h-[60px] text-center ${getHeatmapColorClass(conflictCount)}`}>
+            <div className="flex items-center justify-center h-full min-h-[60px]">
+              <span className="text-lg font-semibold">{conflictCount}</span>
+            </div>
+          </td>
+        )
+        continue
+      }
+
+      const block = blocks.find(b => b.start === n)
+      if (!block) {
+        cells.push(
+          <td
+            key={n}
+            className="px-2 py-2 border-r border-gray-200 min-h-[60px] cursor-pointer hover:bg-gray-50 transition-colors"
+            onClick={() => handleCellClick(day, n)}
+            aria-label={`Add a class on ${dayLabel(day)} at S${n}`}
+          />
+        )
+        continue
+      }
+
+      // Only group classes here: another group may have a class at the same time
+      const groupsOnly = block.items.every(s => s.course_assignment?.special_group_id)
+      cells.push(
+        <td key={n} colSpan={block.end - block.start + 1} className="px-1 py-1 border-r border-gray-200 align-top">
+          <div className="flex flex-col gap-1">
+            {block.items.map(renderClassCard)}
+            {groupsOnly && !isPublished && (
+              <button
+                type="button"
+                onClick={() => handleCellClick(day, block.start)}
+                className="flex items-center justify-center text-[11px] text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded border border-dashed border-gray-300 py-0.5"
+                title="Add a class for another group at the same time"
+              >
+                <Plus className="w-3 h-3 mr-0.5" /> Parallel class
+              </button>
+            )}
+          </div>
+        </td>
+      )
+      n = block.end
+    }
+    return cells
+  }
 
   return (
     <div className="space-y-6">
@@ -1710,7 +2397,36 @@ const TimetablePage = () => {
               {/* Toolbar with Heatmap Toggle */}
               <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 mb-4">
                 <div className="flex items-center justify-between flex-wrap gap-3">
-                  <div className="flex items-center space-x-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Undo / Redo */}
+                    <button
+                      onClick={() => stepHistory('undo')}
+                      disabled={!canUseHistory || undoStack.length === 0 || historyBusy}
+                      className="p-2 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors disabled:opacity-40"
+                      title={!canUseHistory ? historyOffReason : undoStack.length ? `Undo: ${describeOperation(undoStack[undoStack.length - 1])} (Ctrl+Z)` : 'Nothing to undo'}
+                      aria-label="Undo"
+                    >
+                      <Undo2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => stepHistory('redo')}
+                      disabled={!canUseHistory || redoStack.length === 0 || historyBusy}
+                      className="p-2 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors disabled:opacity-40"
+                      title={!canUseHistory ? historyOffReason : redoStack.length ? `Redo: ${describeOperation(redoStack[redoStack.length - 1])} (Ctrl+Y)` : 'Nothing to redo'}
+                      aria-label="Redo"
+                    >
+                      <Redo2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setShowStats(!showStats)}
+                      className={`flex items-center space-x-2 px-4 py-2 rounded-lg font-medium text-sm transition-colors ${
+                        showStats ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                      aria-pressed={showStats}
+                    >
+                      <BarChart3 className="w-4 h-4" />
+                      <span>Statistics</span>
+                    </button>
                     <button
                       onClick={() => setShowHeatmap(!showHeatmap)}
                       className={`px-4 py-2 rounded-lg font-medium text-sm transition-colors ${
@@ -1722,7 +2438,7 @@ const TimetablePage = () => {
                       {showHeatmap ? 'Hide Heatmap' : 'Show Heatmap'}
                     </button>
                     {showHeatmap && (
-                      <div className="flex items-center space-x-3 ml-4">
+                      <div className="flex items-center space-x-3 ml-2">
                         <div className="flex items-center space-x-1.5">
                           <div className="w-4 h-4 bg-green-50 border border-green-200 rounded"></div>
                           <span className="text-xs text-gray-600">0 conflicts</span>
@@ -1738,7 +2454,17 @@ const TimetablePage = () => {
                       </div>
                     )}
                   </div>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Auto-generate with the genetic algorithm */}
+                    <button
+                      onClick={() => setShowGenerateModal(true)}
+                      className="flex items-center space-x-2 px-4 py-2 bg-purple-600 text-white hover:bg-purple-700 rounded-lg font-medium text-sm transition-colors"
+                      title="Generate a clash-free timetable for this section"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      <span>Auto-generate</span>
+                    </button>
+
                     {/* Publish/Unpublish Button */}
                     {isPublished ? (
                       <button
@@ -1770,6 +2496,17 @@ const TimetablePage = () => {
                       <span>Clear All</span>
                     </button>
                     
+                    {/* Copy to another section */}
+                    <button
+                      onClick={() => setShowCopyModal(true)}
+                      className="flex items-center space-x-2 px-4 py-2 bg-gray-100 text-gray-700 hover:bg-gray-200 rounded-lg font-medium text-sm transition-colors disabled:opacity-50"
+                      disabled={timetableSlots.length === 0 || copyTargets.length === 0}
+                      title="Copy this timetable to another section"
+                    >
+                      <Copy className="w-4 h-4" />
+                      <span>Copy to...</span>
+                    </button>
+
                     {/* Export PDF Button */}
                     <button
                       onClick={handleExportPdf}
@@ -1799,6 +2536,44 @@ const TimetablePage = () => {
                 </div>
               )}
 
+              {needsApproval && !isPublished && pendingChanges.length === 0 && (
+                <div className="flex items-center space-x-2 bg-blue-50 border border-blue-200 text-blue-800 rounded-xl px-4 py-3 mb-4 text-sm">
+                  <ShieldCheck className="w-4 h-4 flex-shrink-0" />
+                  <span>HOD approval is on: your changes are sent to the HOD and applied once approved.</span>
+                </div>
+              )}
+
+              {pendingChanges.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-3 mb-4 text-sm">
+                  <Clock className="w-4 h-4 flex-shrink-0" />
+                  <span className="flex-1 min-w-[12rem]">
+                    {pendingReplace
+                      ? `${pendingReplaceMessage}.`
+                      : `${pendingChanges.length} change request${pendingChanges.length === 1 ? ' is' : 's are'} waiting for HOD approval (outlined in amber). Click one to see or withdraw it.`}
+                  </span>
+                  {pendingReplace && (
+                    <button onClick={() => setPendingModal(pendingReplace)} className="text-amber-800 underline font-medium">
+                      View request
+                    </button>
+                  )}
+                  <button onClick={refreshApproval} className="flex items-center text-amber-800 font-medium hover:text-amber-950">
+                    <RefreshCw className="w-4 h-4 mr-1" /> Check for updates
+                  </button>
+                </div>
+              )}
+
+              {showStats && (
+                <TimetableStats
+                  stats={computeSectionStats({
+                    sectionSlots: timetableSlots,
+                    assignments: courseAssignments,
+                    semesterSlots,
+                    rooms,
+                    conflicts: slotConflicts,
+                  })}
+                />
+              )}
+
               <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="min-w-full border-collapse">
@@ -1821,86 +2596,7 @@ const TimetablePage = () => {
                         <td className="px-3 py-2 text-xs font-semibold text-gray-700 capitalize border-r border-gray-200 bg-gray-50">
                           {day.slice(0, 3).toUpperCase()}
                         </td>
-                        {SLOTS.map(slot => {
-                          // Handle Friday Jumma Break (slots 5-6)
-                          if (isFriday12to2(day, slot.n)) {
-                            if (slot.n === 5) {
-                              return (
-                                <td key={slot.n} colSpan={2} className="px-2 py-2 text-center border-r border-gray-200 bg-green-50">
-                                  <span className="text-xs text-green-700 font-medium">Jumma Break</span>
-                                </td>
-                              )
-                            }
-                            return null
-                          }
-
-                          // HEATMAP VIEW
-                          if (showHeatmap) {
-                            const key = `${day}-${slot.n}`
-                            const conflictCount = heatmapData[key] || 0
-                            const colorClass = getHeatmapColorClass(conflictCount)
-
-                            return (
-                              <td 
-                                key={slot.n} 
-                                className={`px-2 py-2 border-r border-gray-200 min-h-[60px] text-center ${colorClass}`}
-                              >
-                                <div className="flex items-center justify-center h-full min-h-[60px]">
-                                  <span className="text-lg font-semibold">{conflictCount}</span>
-                                </div>
-                              </td>
-                            )
-                          }
-
-                          // NORMAL VIEW
-                          // Check if there's a slot for this cell
-                          const slotData = getSlotForCell(day, slot.n)
-                          
-                          // Empty cell - no slot scheduled
-                          if (!slotData) {
-                            return (
-                              <td 
-                                key={slot.n} 
-                                className="px-2 py-2 border-r border-gray-200 min-h-[60px] cursor-pointer hover:bg-gray-50 transition-colors"
-                                onClick={() => handleCellClick(day, slot.n)}
-                              >
-                              </td>
-                            )
-                          }
-
-                          // If this is not the start of the slot, skip (colSpan handles it)
-                          if (!isSlotStart(slotData, slot.n)) return null
-
-                          // Calculate colSpan for multi-slot courses
-                          const span = slotData.end_slot - slotData.start_slot + 1
-                          const course = slotData.course_assignment?.course
-                          const teacher = slotData.course_assignment?.teacher
-                          const colorClass = colorMap[course?.short_code] || COURSE_COLORS[0]
-                          
-                          // Check if this slot has conflicts
-                          const conflicts = slotConflicts[slotData.id] || []
-                          const hasConflicts = conflicts.length > 0
-                          const conflictBorderClass = hasConflicts ? 'border-red-500 border-2' : ''
-
-                          return (
-                            <td key={slot.n} colSpan={span} className="px-1 py-1 border-r border-gray-200">
-                              <div 
-                                className={`rounded-lg border p-1.5 text-xs cursor-pointer hover:opacity-80 transition-opacity relative ${colorClass} ${conflictBorderClass}`}
-                                onClick={() => handleCellClick(day, slot.n)}
-                                title={hasConflicts ? conflicts.join('\n') : ''}
-                              >
-                                {hasConflicts && (
-                                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
-                                    {conflicts.length}
-                                  </span>
-                                )}
-                                <p className="font-semibold truncate">{course?.short_code}</p>
-                                <p className="truncate opacity-80">{teacher?.title_prefix} {teacher?.full_name}</p>
-                                <p className="truncate opacity-70">{slotData.room?.room_number}</p>
-                              </div>
-                            </td>
-                          )
-                        })}
+                        {renderDayCells(day)}
                       </tr>
                     ))}
                   </tbody>
@@ -1943,8 +2639,7 @@ const TimetablePage = () => {
                   <option value="">Select a course</option>
                   {courseAssignments.map((assignment) => (
                     <option key={assignment.id} value={assignment.id}>
-                      {assignment.courses?.short_code} - {assignment.courses?.name} 
-                      ({assignment.users?.title_prefix} {assignment.users?.full_name})
+                      {courseOptionLabel(assignment, createForm.day, createForm.start_slot)}
                     </option>
                   ))}
                 </select>
@@ -1970,29 +2665,33 @@ const TimetablePage = () => {
                 </select>
               </div>
 
-              {/* Day and Start Slot (Pre-filled, read-only) */}
+              {/* Day and start slot: pre-filled from the cell, can be changed */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  <label htmlFor="createForm-day" className="block text-sm font-medium text-gray-700 mb-1.5">
                     Day
                   </label>
-                  <input
-                    type="text"
-                    value={createForm.day.charAt(0).toUpperCase() + createForm.day.slice(1)}
-                    className="input-field bg-gray-50"
-                    readOnly
-                  />
+                  <select
+                    id="createForm-day"
+                    value={createForm.day}
+                    onChange={(e) => setCreateForm({ ...createForm, day: e.target.value })}
+                    className="input-field"
+                  >
+                    {DAYS.map(d => <option key={d} value={d}>{dayLabel(d)}</option>)}
+                  </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  <label htmlFor="createForm-start" className="block text-sm font-medium text-gray-700 mb-1.5">
                     Start Slot
                   </label>
-                  <input
-                    type="text"
-                    value={`S${createForm.start_slot}`}
-                    className="input-field bg-gray-50"
-                    readOnly
-                  />
+                  <select
+                    id="createForm-start"
+                    value={createForm.start_slot}
+                    onChange={(e) => setCreateForm({ ...createForm, start_slot: Number(e.target.value) })}
+                    className="input-field"
+                  >
+                    {SLOTS.map(s => <option key={s.n} value={s.n}>S{s.n} ({s.label})</option>)}
+                  </select>
                 </div>
               </div>
 
@@ -2044,7 +2743,7 @@ const TimetablePage = () => {
                   className="flex-1 btn-primary"
                   disabled={!createForm.course_assignment_id || !createForm.room_id || !createForm.duration || submitting}
                 >
-                  {submitting ? 'Creating...' : 'Create Slot'}
+                  {submitting ? (needsApproval ? 'Sending...' : 'Creating...') : (needsApproval ? 'Send for approval' : 'Create Slot')}
                 </button>
               </div>
             </form>
@@ -2083,8 +2782,7 @@ const TimetablePage = () => {
                   <option value="">Select a course</option>
                   {courseAssignments.map((assignment) => (
                     <option key={assignment.id} value={assignment.id}>
-                      {assignment.courses?.short_code} - {assignment.courses?.name} 
-                      ({assignment.users?.title_prefix} {assignment.users?.full_name})
+                      {courseOptionLabel(assignment, editForm.day, editForm.start_slot)}
                     </option>
                   ))}
                 </select>
@@ -2110,29 +2808,33 @@ const TimetablePage = () => {
                 </select>
               </div>
 
-              {/* Day and Start Slot (Pre-filled, read-only) */}
+              {/* Day and start slot: pre-filled from the cell, can be changed */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  <label htmlFor="editForm-day" className="block text-sm font-medium text-gray-700 mb-1.5">
                     Day
                   </label>
-                  <input
-                    type="text"
-                    value={editForm.day.charAt(0).toUpperCase() + editForm.day.slice(1)}
-                    className="input-field bg-gray-50"
-                    readOnly
-                  />
+                  <select
+                    id="editForm-day"
+                    value={editForm.day}
+                    onChange={(e) => setEditForm({ ...editForm, day: e.target.value })}
+                    className="input-field"
+                  >
+                    {DAYS.map(d => <option key={d} value={d}>{dayLabel(d)}</option>)}
+                  </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  <label htmlFor="editForm-start" className="block text-sm font-medium text-gray-700 mb-1.5">
                     Start Slot
                   </label>
-                  <input
-                    type="text"
-                    value={`S${editForm.start_slot}`}
-                    className="input-field bg-gray-50"
-                    readOnly
-                  />
+                  <select
+                    id="editForm-start"
+                    value={editForm.start_slot}
+                    onChange={(e) => setEditForm({ ...editForm, start_slot: Number(e.target.value) })}
+                    className="input-field"
+                  >
+                    {SLOTS.map(s => <option key={s.n} value={s.n}>S{s.n} ({s.label})</option>)}
+                  </select>
                 </div>
               </div>
 
@@ -2192,7 +2894,7 @@ const TimetablePage = () => {
                   className="flex-1 btn-primary"
                   disabled={!editForm.course_assignment_id || !editForm.room_id || !editForm.duration || submitting}
                 >
-                  {submitting ? 'Updating...' : 'Update'}
+                  {submitting ? (needsApproval ? 'Sending...' : 'Updating...') : (needsApproval ? 'Send for approval' : 'Update')}
                 </button>
               </div>
             </form>
@@ -2207,7 +2909,9 @@ const TimetablePage = () => {
             <div className="px-5 py-4">
               <h3 className="text-lg font-semibold text-gray-900 mb-2">Delete Slot</h3>
               <p className="text-sm text-gray-600 mb-4">
-                Are you sure you want to delete this timetable slot? This action cannot be undone.
+                {needsApproval
+                  ? 'This sends a request to the HOD. The class is removed when the HOD approves it.'
+                  : 'Are you sure you want to delete this timetable slot? You can bring it back with Undo (Ctrl+Z).'}
               </p>
               <div className="flex space-x-3">
                 <button 
@@ -2224,7 +2928,62 @@ const TimetablePage = () => {
                   className="flex-1 bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors font-medium text-sm"
                   disabled={submitting}
                 >
-                  {submitting ? 'Deleting...' : 'Delete'}
+                  {submitting ? (needsApproval ? 'Sending...' : 'Deleting...') : (needsApproval ? 'Request removal' : 'Delete')}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pending Request Dialog */}
+      {pendingModal && (
+        <div className="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center z-[60] p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200">
+              <div className="flex items-center space-x-2">
+                <Clock className="w-5 h-5 text-amber-600" />
+                <h3 className="text-base font-semibold text-gray-900">Waiting for HOD approval</h3>
+              </div>
+              <button onClick={() => setPendingModal(null)} className="p-1 text-gray-400 hover:text-gray-600 rounded-lg">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="px-5 py-4 space-y-3 text-sm">
+              <p className="text-gray-700">
+                You asked to <strong>{describeRequest(pendingModal)}</strong>
+                {' '}on {new Date(pendingModal.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.
+              </p>
+              <div className="bg-gray-50 rounded-lg p-3 space-y-1 text-gray-700">
+                {pendingModal.change_type === 'update' ? (
+                  <>
+                    <p><span className="font-medium">Now:</span> {describeSlotValues(pendingModal.old_values)}</p>
+                    <p><span className="font-medium">Requested:</span> {describeSlotValues(pendingModal.new_values)}</p>
+                  </>
+                ) : pendingModal.change_type === 'bulk_delete' ? (
+                  <p>Remove all {pendingModal.old_values?.slot_count ?? ''} classes from this section</p>
+                ) : pendingModal.change_type === 'auto_generate' ? (
+                  <p>
+                    Replace the {pendingModal.old_values?.slot_count ?? 0} current classes with a generated
+                    timetable of {pendingModal.new_values?.slot_count ?? '?'} classes
+                  </p>
+                ) : (
+                  <p>{describeSlotValues(pendingModal.new_values || pendingModal.old_values)}</p>
+                )}
+              </div>
+              <p className="text-xs text-gray-500">
+                The change is applied when the HOD approves it. You will get a notification either way.
+              </p>
+              <div className="flex space-x-3 pt-1">
+                <button
+                  onClick={() => withdrawRequest(pendingModal)}
+                  disabled={withdrawing}
+                  className="flex-1 px-4 py-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-medium text-sm disabled:opacity-50"
+                >
+                  {withdrawing ? 'Withdrawing...' : 'Withdraw request'}
+                </button>
+                <button onClick={() => setPendingModal(null)} className="flex-1 btn-secondary">
+                  Close
                 </button>
               </div>
             </div>
@@ -2279,8 +3038,8 @@ const TimetablePage = () => {
                           </p>
                         </div>
                         <div className="text-right">
-                          <span className={`inline-block px-2 py-1 rounded text-xs font-semibold mb-1 ${getChangeBadge(change.change_type).className}`}>
-                            {getChangeBadge(change.change_type).label}
+                          <span className={`inline-block px-2 py-1 rounded text-xs font-semibold mb-1 ${getHistoryBadge(change).className}`}>
+                            {getHistoryBadge(change).label}
                           </span>
                           <p className="text-xs text-gray-500 mt-1">
                             {new Date(change.created_at).toLocaleString('en-US', {
@@ -2294,6 +3053,24 @@ const TimetablePage = () => {
                           </p>
                         </div>
                       </div>
+
+                      {/* HOD review status, for requests sent to the HOD */}
+                      {(change.status !== 'approved' || change.reviewed_by) && (
+                        <div className={`mb-3 rounded px-3 py-2 text-sm ${
+                          change.status === 'pending' ? 'bg-amber-50 text-amber-900'
+                            : change.status === 'rejected' ? 'bg-red-50 text-red-800'
+                            : 'bg-green-50 text-green-800'
+                        }`}>
+                          <p className="font-medium">
+                            {change.status === 'pending'
+                              ? 'Waiting for HOD approval'
+                              : `${change.status === 'rejected' ? 'Rejected' : 'Approved'} by ${change.reviewer
+                                  ? `${change.reviewer.title_prefix || ''} ${change.reviewer.full_name}`.trim()
+                                  : 'the HOD'}`}
+                          </p>
+                          {change.review_note && <p className="mt-0.5 italic">“{change.review_note}”</p>}
+                        </div>
+                      )}
 
                       {/* Change details (section-wide events have none) */}
                       {['create', 'update', 'delete'].includes(change.change_type) && (
@@ -2463,14 +3240,18 @@ const TimetablePage = () => {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                   </svg>
                   <div className="text-sm text-red-800">
-                    <p className="font-semibold mb-1">Warning: This action cannot be undone!</p>
+                    <p className="font-semibold mb-1">
+                      {needsApproval ? 'Warning: the HOD must approve this request.' : 'Warning: this removes every class at once.'}
+                    </p>
                     <p>You are about to delete <strong>all {timetableSlots.length} slot(s)</strong> from this timetable.</p>
                   </div>
                 </div>
               </div>
 
               <p className="text-sm text-gray-600">
-                Are you sure you want to clear the entire timetable? This will remove all scheduled classes for this section.
+                {needsApproval
+                  ? 'HOD approval is on, so this sends a request to the HOD. The classes are removed when the HOD approves it.'
+                  : 'Are you sure you want to clear the entire timetable? This will remove all scheduled classes for this section. You can bring them back with Undo (Ctrl+Z).'}
               </p>
             </div>
 
@@ -2489,12 +3270,39 @@ const TimetablePage = () => {
                   className="flex-1 bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors font-medium text-sm disabled:opacity-50"
                   disabled={clearing}
                 >
-                  {clearing ? 'Clearing...' : 'Yes, Clear All Slots'}
+                  {clearing ? (needsApproval ? 'Sending...' : 'Clearing...') : (needsApproval ? 'Send request to HOD' : 'Yes, Clear All Slots')}
                 </button>
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Copy the timetable to another section */}
+      {showGenerateModal && (
+        <AutoGenerateModal
+          section={sections.find(s => s.id === selectedSection) || { id: selectedSection, name: 'Section' }}
+          assignments={courseAssignments}
+          rooms={rooms}
+          existingCount={timetableSlots.length}
+          blocked={generateBlocked}
+          needsApproval={needsApproval}
+          loadContext={loadValidationContext}
+          unavailable={unavailable}
+          onApply={applyGenerated}
+          onClose={() => setShowGenerateModal(false)}
+        />
+      )}
+
+      {showCopyModal && (
+        <CopyTimetableModal
+          sourceName={sections.find(s => s.id === selectedSection)?.name || 'This section'}
+          targets={copyTargets}
+          needsApproval={needsApproval}
+          loadPlan={planCopy}
+          onConfirm={executeCopy}
+          onClose={() => setShowCopyModal(false)}
+        />
       )}
     </div>
   )
