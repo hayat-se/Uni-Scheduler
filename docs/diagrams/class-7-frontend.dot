@@ -1,0 +1,60 @@
+digraph G {
+  graph [rankdir=TB, newrank=true, nodesep=0.32, ranksep=0.5, pad=0.12, bgcolor="white", fontname="Arial", splines=true];
+  node [shape=plain, fontname="Arial", fontsize=10, fontcolor="#111111"];
+  edge [fontname="Arial", fontsize=8.5, color="#333333", fontcolor="#222222", arrowsize=0.8, penwidth=1, labelfontsize=8.5, labeldistance=1.6, labelangle=-28];
+  "App" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«router»</FONT><BR/><B>App</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ routes of the four portals<BR/>+ lazy-loaded pages</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "AuthProvider" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«context»</FONT><BR/><B>AuthProvider</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ user<BR/>+ profile<BR/>+ loading</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ signIn(email, password)<BR/>+ signOut()<BR/>+ updateProfile(changes)</TD></TR></TABLE>>];
+  "ProtectedRoute" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>ProtectedRoute</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ allowedRoles</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "PortalLayout" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«Admin · HOD · Coordinator · Teacher»</FONT><BR/><B>PortalLayout</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ sidebar navigation<BR/>+ Outlet with Suspense</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "NotificationBell" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>NotificationBell</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ notifications</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ fetchNotifications()<BR/>+ markRead(id)<BR/>+ markAllRead()<BR/>+ toggleEmail()</TD></TR></TABLE>>];
+  "CoordinatorTimetablePage" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>CoordinatorTimetablePage</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ semester, section<BR/>+ slots, history</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ handleCreateSlot()<BR/>+ handleUpdateSlot()<BR/>+ validateSlot()<BR/>+ requestChange()<BR/>+ publishTimetable()<BR/>+ applyGenerated(result)<BR/>+ handleExportPdf()<BR/>+ stepHistory(direction)</TD></TR></TABLE>>];
+  "HODTimetablePage" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>HODTimetablePage</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ pendingChanges</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ fetchPendingChanges()<BR/>+ handleReview(approve)<BR/>+ handleExportPdf()</TD></TR></TABLE>>];
+  "MyTimetablePage" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>MyTimetablePage</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ semester, slots</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ handleExportPdf()</TD></TR></TABLE>>];
+  "TimetableStats" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>TimetableStats</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ stats</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "AutoGenerateModal" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>AutoGenerateModal</B></TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ generate()<BR/>+ apply()<BR/>+ cancel()</TD></TR></TABLE>>];
+  "CopyTimetableModal" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>CopyTimetableModal</B></TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ confirm()</TD></TR></TABLE>>];
+  "TimetableGrid" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>TimetableGrid</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ slots<BR/>+ renderSlot<BR/>+ colorFor</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "generator" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«module»</FONT><BR/><B>generator.js</B></TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ buildGeneratorRequest()<BR/>+ runGenerator()<BR/>+ checkGeneratedSlots()</TD></TR></TABLE>>];
+  "timetable" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«module»</FONT><BR/><B>timetable.js</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ DAYS, SLOTS</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ layoutDay()<BR/>+ isJummaSlot()</TD></TR></TABLE>>];
+  "pdfExport" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«module»</FONT><BR/><B>pdfExport.js</B></TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ exportTimetablePdf()</TD></TR></TABLE>>];
+  "supabase" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«module»</FONT><BR/><B>supabase.js</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ supabase: SupabaseClient</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  { rank=same; "App"; }
+  { rank=same; "AuthProvider"; "ProtectedRoute"; }
+  "AuthProvider" -> "ProtectedRoute" [style=invis, weight=2];
+  "App" -> "AuthProvider" [style=invis, weight=0];
+  { rank=same; "supabase"; "PortalLayout"; "NotificationBell"; }
+  "supabase" -> "PortalLayout" [style=invis, weight=2];
+  "AuthProvider" -> "supabase" [style=invis, weight=0];
+  { rank=same; "CoordinatorTimetablePage"; "HODTimetablePage"; "MyTimetablePage"; }
+  "CoordinatorTimetablePage" -> "HODTimetablePage" [style=invis, weight=2];
+  "HODTimetablePage" -> "MyTimetablePage" [style=invis, weight=2];
+  "supabase" -> "CoordinatorTimetablePage" [style=invis, weight=0];
+  { rank=same; "AutoGenerateModal"; "TimetableStats"; "CopyTimetableModal"; "TimetableGrid"; }
+  "AutoGenerateModal" -> "TimetableStats" [style=invis, weight=2];
+  "TimetableStats" -> "CopyTimetableModal" [style=invis, weight=2];
+  "CopyTimetableModal" -> "TimetableGrid" [style=invis, weight=2];
+  "CoordinatorTimetablePage" -> "AutoGenerateModal" [style=invis, weight=0];
+  { rank=same; "generator"; "timetable"; "pdfExport"; }
+  "generator" -> "timetable" [style=invis, weight=2];
+  "timetable" -> "pdfExport" [style=invis, weight=2];
+  "AutoGenerateModal" -> "generator" [style=invis, weight=0];
+  "App" -> "AuthProvider" [dir=both, arrowtail=diamond, arrowhead=none];
+  "App" -> "ProtectedRoute" [dir=both, arrowtail=diamond, arrowhead=none];
+  "ProtectedRoute" -> "PortalLayout" [dir=both, arrowtail=none, arrowhead=vee, label="renders"];
+  "PortalLayout" -> "NotificationBell" [dir=both, arrowtail=diamond, arrowhead=none];
+  "PortalLayout" -> "CoordinatorTimetablePage" [dir=both, arrowtail=none, arrowhead=vee, label="Outlet"];
+  "PortalLayout" -> "HODTimetablePage" [dir=both, arrowtail=none, arrowhead=vee];
+  "PortalLayout" -> "MyTimetablePage" [dir=both, arrowtail=none, arrowhead=vee];
+  "CoordinatorTimetablePage" -> "TimetableStats" [dir=both, arrowtail=diamond, arrowhead=none];
+  "CoordinatorTimetablePage" -> "AutoGenerateModal" [dir=both, arrowtail=diamond, arrowhead=none];
+  "CoordinatorTimetablePage" -> "CopyTimetableModal" [dir=both, arrowtail=diamond, arrowhead=none];
+  "HODTimetablePage" -> "TimetableGrid" [dir=both, arrowtail=diamond, arrowhead=none];
+  "MyTimetablePage" -> "TimetableGrid" [dir=both, arrowtail=diamond, arrowhead=none];
+  "AutoGenerateModal" -> "generator" [dir=both, arrowtail=none, arrowhead=vee, style=dashed];
+  "CoordinatorTimetablePage" -> "timetable" [dir=both, arrowtail=none, arrowhead=vee, style=dashed];
+  "TimetableGrid" -> "timetable" [dir=both, arrowtail=none, arrowhead=vee, style=dashed];
+  "MyTimetablePage" -> "pdfExport" [dir=both, arrowtail=none, arrowhead=vee, style=dashed];
+  "CoordinatorTimetablePage" -> "pdfExport" [dir=both, arrowtail=none, arrowhead=vee, style=dashed];
+  "AuthProvider" -> "supabase" [dir=both, arrowtail=none, arrowhead=vee, style=dashed];
+  "supabase" -> "CoordinatorTimetablePage" [dir=both, arrowtail=vee, arrowhead=none, style=dashed];
+}

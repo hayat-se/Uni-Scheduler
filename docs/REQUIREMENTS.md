@@ -3,7 +3,7 @@
 **Project:** UniScheduler: university timetable management system
 **Pilot client:** Bahria University, Department of Software Engineering
 **Version:** V1
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-18
 
 ---
 
@@ -111,7 +111,7 @@ There are four roles, and accounts are approved in a chain: each role is activat
 | HOD-5 | Settings: turn Coordinator autonomy on or off and view the assigned Coordinator | ✅ |
 | HOD-6 | Read-only view of published timetables by semester and section | ✅ |
 | HOD-7 | Open a timetable from a notification link (`?section=<id>`), with the semester and section selected automatically | ✅ |
-| HOD-8 | Review pending timetable changes (approve or reject, with notes) | 🟡 Review UI exists; the Coordinator side does not yet create pending changes |
+| HOD-8 | Review pending timetable changes (approve or reject, with notes) | ✅ Approving applies the change after a fresh clash check |
 
 ### 3.4 Coordinator Portal: Master Data
 
@@ -179,14 +179,14 @@ There are four roles, and accounts are approved in a chain: each role is activat
 | TT-12 | Publishing notifies the assigned teachers and the HOD in the app | ✅ |
 | TT-13 | Unpublish timetable, logged to the audit trail | ✅ |
 | TT-14 | "Clear All": delete every slot in a section after confirmation, logged as `bulk_delete` | ✅ |
-| TT-15 | HOD approval workflow: when autonomy is off, changes become `pending` until the HOD reviews them | 🟡 All changes are currently auto-approved |
-| TT-16 | Auto-generate a timetable with a Genetic Algorithm (Python FastAPI service), finishing in under 30 seconds | ⬜ |
-| TT-17 | Special groups and prerequisite groups: parallel slots for different subgroups of a section, shown with a group badge | ⬜ |
-| TT-18 | Teacher availability warning while creating or editing a slot | ✅ Soft warning; the class can still be saved |
-| TT-19 | Copy a section's timetable to another section, validating it and leaving it unpublished | ⬜ |
-| TT-20 | Export to PDF: A4 landscape, header with section, semester and date, in the institutional format | 🟡 A4 landscape export from the Coordinator, HOD and Teacher views; the exact institutional template is not matched yet |
-| TT-21 | Statistics panel: scheduled hours, conflicts, room utilisation, teacher load and unscheduled assignments | ⬜ |
-| TT-22 | Undo and redo for the last 20 operations | ⬜ |
+| TT-15 | HOD approval workflow: when autonomy is off, changes become `pending` until the HOD reviews them | ✅ Enforced in the database (migration `20261217000001_hod_approval.sql`); the Coordinator can withdraw a request, and both sides are notified |
+| TT-16 | Auto-generate a timetable with a Genetic Algorithm (Python FastAPI service), finishing in under 30 seconds | ✅ `ga-service/` (FastAPI): Quick (10 s) or Thorough (30 s) run; the result is checked again in the browser and in the database before saving |
+| TT-17 | Special groups and prerequisite groups: parallel slots for different subgroups of a section, shown with a group badge | ✅ Groups belong to one section; group classes of different groups may run in parallel and show the group name |
+| TT-18 | Teacher availability warning while creating or editing a slot | ✅ Soft warning; the class can still be saved. The course dropdown also marks a teacher who is unavailable at the chosen time |
+| TT-19 | Copy a section's timetable to another section, validating it and leaving it unpublished | ✅ "Copy to…": the target section's own teachers take the classes, a taken room is swapped for a free one, and a class that would break a rule is left out with the reason. With HOD approval on, the copies go to the HOD as requests |
+| TT-20 | Export to PDF: A4 landscape, header with section, semester and date, in the institutional format | 🟡 Institutional layout (institution name, details, course table, signature lines, page numbers) from the Coordinator, HOD and Teacher views; the university's official template was not available to match exactly |
+| TT-21 | Statistics panel: scheduled hours, conflicts, room utilisation, teacher load and unscheduled assignments | ✅ On the Coordinator timetable; room use and teacher load cover the whole semester |
+| TT-22 | Undo and redo for the last 20 operations | ✅ Buttons and Ctrl+Z / Ctrl+Y, for changes saved directly; each step is re-checked and logged. Off while HOD approval is on (a request is withdrawn instead) |
 
 ### 3.6 Notifications
 
@@ -194,8 +194,8 @@ There are four roles, and accounts are approved in a chain: each role is activat
 |---|---|---|
 | NOT-1 | Notification bell in each portal with an unread count and a dropdown list | ✅ |
 | NOT-2 | Notifications carry a link that opens the related page (for example the published timetable) | ✅ |
-| NOT-3 | Email notifications through Resend.com | ⬜ |
-| NOT-4 | Full set of notification triggers (27 events, per the SRS) | ⬜ |
+| NOT-3 | Email notifications through Resend.com | ✅ Edge Function `send-notification-email` with Resend, called by a database webhook; each user can turn email off from the bell |
+| NOT-4 | Full set of notification triggers (27 events, per the SRS) | ✅ Every event is raised by a database trigger or RPC |
 
 ### 3.7 Teacher Portal
 
@@ -203,20 +203,20 @@ There are four roles, and accounts are approved in a chain: each role is activat
 |---|---|---|
 | TCH-1 | Personal timetable view: published classes across all sections, course list with scheduled hours, PDF export | ✅ |
 | TCH-2 | Weekly availability management per semester (dashboard reminds teachers who have not set it) | ✅ |
-| TCH-3 | Leave requests (Planned or Emergency) | ⬜ |
-| TCH-4 | Respond to makeup class recommendations and request makeup slots | ⬜ |
-| TCH-5 | Missed-hours warnings | ⬜ |
+| TCH-3 | Leave requests (Planned or Emergency) | ✅ |
+| TCH-4 | Respond to makeup class recommendations and request makeup slots | ✅ |
+| TCH-5 | Missed-hours warnings | ✅ Dashboard banner and Makeup page |
 
-### 3.8 Leave, Makeup and Hours Monitoring (Planned)
+### 3.8 Leave, Makeup and Hours Monitoring
 
 | ID | Requirement | Status |
 |---|---|---|
-| LVE-1 | Coordinator processes leave requests | ⬜ |
-| LVE-2 | Makeup classes in Recommended mode (the system suggests slots) or Manual mode | ⬜ |
-| LVE-3 | Teams announcement generator for makeup classes | ⬜ |
-| LVE-4 | Track conducted and missed classes (`class_attendance`) | ⬜ |
-| LVE-5 | Configurable missed-hours alert thresholds (`missed_hours_config`) | ⬜ |
-| LVE-6 | Coordinator can send teachers a request to refresh their availability | ⬜ |
+| LVE-1 | Coordinator processes leave requests | ✅ |
+| LVE-2 | Makeup classes in Recommended mode (the system suggests slots) or Manual mode | ✅ Recommended mode suggests free times and waits up to 48 hours for the teacher; Manual mode schedules at once |
+| LVE-3 | Teams announcement generator for makeup classes | ✅ Teams text for makeup classes and cancellations |
+| LVE-4 | Track conducted and missed classes (`class_attendance`) | ✅ |
+| LVE-5 | Configurable missed-hours alert thresholds (`missed_hours_config`) | ✅ Per semester; warning, alert and critical levels |
+| LVE-6 | Coordinator can send teachers a request to refresh their availability | ✅ With a deadline; teachers are notified and see a banner |
 
 ---
 
@@ -314,15 +314,15 @@ Current versions of Chrome, Edge, Firefox and Safari, on desktop, tablet and mob
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Foundation: database, RLS, auth, Admin portal | ✅ Complete |
-| 2 | HOD portal | ✅ Mostly complete (approval workflow partial) |
-| 3 | Timetable core: grid, manual editing, validation, heatmap, audit, publishing | 🟡 Core and availability warning done; groups, duplication, stats and undo pending |
-| 4 | Algorithm engine (FastAPI and Genetic Algorithm) | ⬜ |
-| 5 | Coordinator extras: leave, makeup, hours monitoring | ⬜ |
-| 6 | Teacher portal | 🟡 Dashboard, timetable and availability done; leave, makeup and missed hours wait for phase 5 |
-| 7 | Notifications: email and the full set of triggers | 🟡 In-app publish notifications done |
-| 8 | PDF export | 🟡 Generic A4 export done; institutional template pending |
-| 9 | Testing and polish | ⬜ |
-| 10 | Deployment (Vercel and Render) | ⬜ |
+| 2 | HOD portal | ✅ Complete |
+| 3 | Timetable core: grid, manual editing, validation, heatmap, audit, publishing | ✅ Complete, including groups and the Auto-generate hook |
+| 4 | Algorithm engine (FastAPI and Genetic Algorithm) | ✅ Complete (`ga-service/`) |
+| 5 | Coordinator extras: leave, makeup, hours monitoring | ✅ Complete |
+| 6 | Teacher portal | ✅ Complete |
+| 7 | Notifications: email and the full set of triggers | ✅ Complete (email needs the webhook set up, see DEPLOYMENT.md) |
+| 8 | PDF export | 🟡 Institutional layout done; the official template was not available |
+| 9 | Testing and polish | ✅ Vitest unit tests, generator tests, database test scripts, CI, touch-size controls, pages loaded on demand |
+| 10 | Deployment (Vercel and Render) | 🟡 Ready: `vercel.json`, `render.yaml`, `docs/DEPLOYMENT.md` |
 
 ---
 

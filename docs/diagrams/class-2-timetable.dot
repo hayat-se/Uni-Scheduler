@@ -1,0 +1,33 @@
+digraph G {
+  graph [rankdir=TB, newrank=true, nodesep=0.6, ranksep=0.5, pad=0.12, bgcolor="white", fontname="Arial", splines=true];
+  node [shape=plain, fontname="Arial", fontsize=10, fontcolor="#111111"];
+  edge [fontname="Arial", fontsize=8.5, color="#333333", fontcolor="#222222", arrowsize=0.8, penwidth=1, labelfontsize=8.5, labeldistance=1.6, labelangle=-28];
+  "ChangeType" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«enumeration»</FONT><BR/><B>ChangeType</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">create<BR/>update<BR/>delete<BR/>publish<BR/>unpublish<BR/>bulk_delete<BR/>auto_generate<BR/>duplicate</TD></TR></TABLE>>];
+  "TimetableChange" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>TimetableChange</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ change_type: ChangeType<BR/>+ old_values: JSON<BR/>+ new_values: JSON<BR/>+ status: String<BR/>+ review_note: String<BR/>+ reviewed_at: DateTime</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ review_timetable_change(id, approve, note)<BR/>+ notify_timetable_changes()</TD></TR></TABLE>>];
+  "User" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>User</B></TD></TR></TABLE>>];
+  "SlotType" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«enumeration»</FONT><BR/><B>SlotType</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">theory_1ch<BR/>theory_2ch<BR/>theory_3ch<BR/>lab</TD></TR></TABLE>>];
+  "TimetableSlot" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>TimetableSlot</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ day: Day<BR/>+ start_slot: Int<BR/>+ end_slot: Int<BR/>+ slot_type: SlotType<BR/>+ is_published: Boolean<BR/>+ created_by: User</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ validate_timetable_slot()<BR/>+ timetable_clash(): String<BR/>+ guard_timetable_slot_write()<BR/>+ replace_section_timetable(section, slots)</TD></TR></TABLE>>];
+  "Section" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>Section</B></TD></TR></TABLE>>];
+  "CourseAssignment" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>CourseAssignment</B></TD></TR></TABLE>>];
+  "SpecialGroup" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>SpecialGroup</B></TD></TR></TABLE>>];
+  "Room" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>Room</B></TD></TR></TABLE>>];
+  "Semester" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>Semester</B></TD></TR></TABLE>>];
+  { rank=same; "ChangeType"; "TimetableChange"; "User"; }
+  { rank=same; "SlotType"; "TimetableSlot"; "Section"; }
+  "ChangeType" -> "SlotType" [style=invis, weight=0];
+  { rank=same; "CourseAssignment"; "SpecialGroup"; "Room"; "Semester"; }
+  "CourseAssignment" -> "SpecialGroup" [style=invis, weight=2];
+  "SpecialGroup" -> "Room" [style=invis, weight=2];
+  "Room" -> "Semester" [style=invis, weight=2];
+  "SlotType" -> "CourseAssignment" [style=invis, weight=0];
+  "ChangeType" -> "TimetableChange" [dir=both, arrowtail=vee, arrowhead=none, style=dashed];
+  "TimetableChange" -> "User" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1", label="changed by,\nreviewed by", labelangle=40, labeldistance=1.4];
+  "TimetableChange" -> "TimetableSlot" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="0..1", label="target"];
+  "TimetableChange" -> "Section" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1", labelangle=30];
+  "SlotType" -> "TimetableSlot" [dir=both, arrowtail=vee, arrowhead=none, style=dashed];
+  "TimetableSlot" -> "Section" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="0..1", labelangle=-35, labeldistance=2];
+  "TimetableSlot" -> "CourseAssignment" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1"];
+  "TimetableSlot" -> "SpecialGroup" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="0..1"];
+  "TimetableSlot" -> "Room" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="0..1"];
+  "TimetableSlot" -> "Semester" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1"];
+}

@@ -1,0 +1,38 @@
+digraph G {
+  graph [rankdir=TB, newrank=true, nodesep=0.35, ranksep=0.55, pad=0.12, bgcolor="white", fontname="Arial", compound=true];
+  node [shape=plain, fontname="Arial", fontsize=10, fontcolor="#111111"];
+  edge [fontname="Arial", fontsize=8.5, color="#333333", fontcolor="#222222", arrowsize=0.8, penwidth=1];
+
+  users [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="rounded" BGCOLOR="#ececec"><TR><TD><B>Web browser</B><BR/>Admin · HOD · Coordinator · Teacher</TD></TR></TABLE>>];
+
+  subgraph cluster_vercel {
+    label=<<B>Vercel</B>>; fontsize=10; style="rounded,dashed"; color="#777777"; margin=10;
+    web [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec"><B>Web app</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT">React 18 + Vite single-page app<BR/>four role-based portals<BR/>uni-scheduler-gray.vercel.app</TD></TR></TABLE>>];
+    ga [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec"><B>Timetable generator</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT">Python FastAPI service<BR/>genetic algorithm (ga.py)<BR/>uni-scheduler-ga.vercel.app</TD></TR></TABLE>>];
+  }
+
+  subgraph cluster_supabase {
+    label=<<B>Supabase</B>>; fontsize=10; style="rounded,dashed"; color="#777777"; margin=10;
+    auth [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec"><B>Auth</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT">e-mail and password<BR/>JWT sessions</TD></TR></TABLE>>];
+    api [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec"><B>REST API</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT">PostgREST queries<BR/>RPC functions</TD></TR></TABLE>>];
+    rt [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec"><B>Realtime</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT">notifications and<BR/>timetable changes</TD></TR></TABLE>>];
+    db [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec"><B>PostgreSQL</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT">21 tables, Row-Level Security<BR/>clash checks, approval guard<BR/>triggers, audit log</TD></TR></TABLE>>];
+    fn [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec"><B>Edge Function</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT">send-notification-email<BR/>(Deno)</TD></TR></TABLE>>];
+  }
+
+  resend [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="rounded" BGCOLOR="#ececec"><TR><TD><B>Resend</B><BR/>e-mail delivery</TD></TR></TABLE>>];
+
+  { rank=same; web; ga; }
+  { rank=same; auth; api; rt; }
+  { rank=same; db; fn; }
+
+  users -> web [label=" HTTPS"];
+  web -> ga [label="POST /generate"];
+  web -> auth [label=" sign in"];
+  web -> api [label=" queries, RPC"];
+  rt -> web [style=dashed, label=" live updates"];
+  api -> db;
+  rt -> db [dir=back, style=dashed];
+  db -> fn [label="webhook:\nnew notification"];
+  fn -> resend [label=" send"];
+}

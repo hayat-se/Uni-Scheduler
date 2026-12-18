@@ -306,19 +306,20 @@
 ---
 
 ## Task 20: Implement Timetable Duplication
-**Status**: pending  
+**Status**: completed  
 **Requirements**: Req 22  
 **Description**: Add ability to duplicate timetable from one section to another.
 
 ### Acceptance Criteria
-- [ ] Add "Duplicate Timetable" button when viewing section with published slots
-- [ ] Display modal with dropdown of target sections (same semester)
-- [ ] Copy all slots to target section when confirmed
-- [ ] Set is_published = false for all duplicated slots
-- [ ] Run validation on all duplicated slots
-- [ ] Display warning if conflicts exist in target section
-- [ ] Log duplication event to audit trail with source and target section IDs
-- [ ] Refresh grid after successful duplication
+- [x] Add "Duplicate Timetable" button when viewing section with published slots ("Copy to…", shown whenever the section has classes, published or not)
+- [x] Display modal with dropdown of target sections (same semester)
+- [x] Copy all slots to target section when confirmed (every class that passes the checks; the target section's own teacher for each course teaches it, and a taken room is swapped for a free one of the same type)
+- [x] Set is_published = false for all duplicated slots
+- [x] Run validation on all duplicated slots (clashes, Jumma break, credit-hour patterns, room type; classes waiting for HOD approval count as taken)
+- [x] Display warning if conflicts exist in target section (a class that would clash is left out and listed with the reason before confirming; a published target or a pending clear request blocks the copy)
+- [x] Log duplication event to audit trail with source and target section IDs (`duplicate` change on the target section, source in `old_values`)
+- [x] Refresh grid after successful duplication (the page switches to the target section)
+- [x] With HOD approval on, each copied class is sent to the HOD as a pending request
 
 ---
 
@@ -338,7 +339,7 @@
 ---
 
 ## Task 22: Implement Teacher Availability Integration
-**Status**: in-progress (badge in the dropdown not done)  
+**Status**: completed  
 **Requirements**: Req 24  
 **Description**: Show teacher availability warnings when scheduling during unavailable times.
 
@@ -347,58 +348,61 @@
 - [x] Check if teacher has marked the time slot as unavailable
 - [x] Display warning "Teacher [name] has marked this time as unavailable" (soft constraint)
 - [x] Allow coordinator to proceed despite warning
-- [ ] Display availability status badge in course assignment dropdown
+- [x] Display availability status badge in course assignment dropdown (as option text, "— teacher unavailable at this time", for the slots the course would take)
 - [x] Complete availability check within 300ms
 
 ---
 
 ## Task 23: Implement Timetable Statistics Panel
-**Status**: pending  
+**Status**: completed  
 **Requirements**: Req 27  
 **Description**: Display statistics panel showing timetable quality metrics.
 
 ### Acceptance Criteria
-- [ ] Calculate and display total scheduled hours
-- [ ] Calculate and display total conflicts count
-- [ ] Calculate and display room utilization percentage
-- [ ] Calculate and display average daily teaching hours per teacher
-- [ ] Display number of unscheduled course assignments
-- [ ] Update statistics within 1 second of any timetable change
-- [ ] Style panel with Tailwind CSS cards
+- [x] Calculate and display total scheduled hours
+- [x] Calculate and display total conflicts count
+- [x] Calculate and display room utilization percentage (department rooms across the whole semester, 43 bookable slots per room each week)
+- [x] Calculate and display average daily teaching hours per teacher (counting all the teacher's sections; per-teacher figures in the tooltip)
+- [x] Display number of unscheduled course assignments (with the hours still missing)
+- [x] Update statistics within 1 second of any timetable change (section figures are computed from the page state; semester figures reload after each change)
+- [x] Style panel with Tailwind CSS cards (toggled with the "Statistics" button; logic in `src/lib/timetableStats.js`)
 
 ---
 
 ## Task 24: Implement Undo/Redo Functionality
-**Status**: pending  
+**Status**: completed  
 **Requirements**: Req 28  
 **Description**: Add undo/redo capability for recent timetable operations.
 
 ### Acceptance Criteria
-- [ ] Maintain history of last 20 timetable operations in component state
-- [ ] Add "Undo" and "Redo" buttons in toolbar
-- [ ] Revert last operation when "Undo" is clicked (update grid within 500ms)
-- [ ] Reapply last undone operation when "Redo" is clicked (update grid within 500ms)
-- [ ] Disable "Undo" button when no operations can be undone
-- [ ] Disable "Redo" button when no operations can be redone
-- [ ] Clear redo history when new operation is performed
+- [x] Maintain history of last 20 timetable operations in component state (create, update, delete and clear; reset when the section changes)
+- [x] Add "Undo" and "Redo" buttons in toolbar (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z)
+- [x] Revert last operation when "Undo" is clicked (update grid within 500ms) (one database write and a reload; each step goes through the same rule checks as a manual edit and is logged to history)
+- [x] Reapply last undone operation when "Redo" is clicked (update grid within 500ms)
+- [x] Disable "Undo" button when no operations can be undone (also while HOD approval is on, the timetable is published, or requests are waiting)
+- [x] Disable "Redo" button when no operations can be redone
+- [x] Clear redo history when new operation is performed
+- [x] Undoing "Clear All" restores every class that still passes the checks and lists any that now clash
 
 ---
 
 ## Task 25: Implement Auto-Generate Integration (API Stub)
-**Status**: pending  
+**Status**: completed  
 **Requirements**: Req 15  
 **Description**: Add auto-generate button with API integration stub (Python API to be implemented separately).
 
 ### Acceptance Criteria
-- [ ] Add "Auto-Generate" button when section is selected
-- [ ] Display confirmation dialog warning about replacing existing slots
-- [ ] Prepare API request payload with section_id, course_assignments, rooms, and constraints
-- [ ] Display loading indicator during generation (expected 10-30 seconds)
-- [ ] Handle API response and validate all generated slots
-- [ ] Replace existing slots with generated slots if validation passes
-- [ ] Display error message if API fails or validation fails
-- [ ] Log auto-generation event to audit trail
-- [ ] Note: Python Genetic Algorithm API implementation is out of scope for this task
+- [x] Add "Auto-Generate" button when section is selected
+- [x] Display confirmation dialog warning about replacing existing slots
+- [x] Prepare API request payload with section_id, course_assignments, rooms, and constraints
+- [x] Display loading indicator during generation (expected 10-30 seconds)
+- [x] Handle API response and validate all generated slots
+- [x] Replace existing slots with generated slots if validation passes
+- [x] Display error message if API fails or validation fails
+- [x] Log auto-generation event to audit trail
+- [x] Note: Python Genetic Algorithm API implementation is out of scope for this task
+
+**Implementation note**: The generator was built as well: `ga-service/` (FastAPI, genetic algorithm). The dialog wakes the service, runs it (Quick 10 s or Thorough 30 s), shows a preview, checks every class again (`checkGeneratedSlots`) and saves through `replace_section_timetable`, or sends the result to the HOD when autonomy is off.
 
 ---
 
@@ -419,70 +423,76 @@
 ---
 
 ## Task 27: Implement Special Groups Support
-**Status**: pending  
+**Status**: completed  
 **Requirements**: Req 20  
 **Description**: Add support for scheduling courses for special groups within sections.
 
 ### Acceptance Criteria
-- [ ] Add special_group_id field to slot creation/edit modal
-- [ ] Display dropdown of special groups for selected section
-- [ ] Modify section conflict validation to only check students in special group
-- [ ] Display special group name badge on slots assigned to special groups
-- [ ] Allow multiple slots at same time for different special groups
-- [ ] Update grid display to show special group information
+- [x] Add special_group_id field to slot creation/edit modal
+- [x] Display dropdown of special groups for selected section
+- [x] Modify section conflict validation to only check students in special group
+- [x] Display special group name badge on slots assigned to special groups
+- [x] Allow multiple slots at same time for different special groups
+- [x] Update grid display to show special group information
+
+**Implementation note**: One `special_groups` table holds both kinds (type `prerequisite` or a special course), and each group belongs to one section. The HOD picks the group ("Taught to") on the course assignment; a timetable class takes its group from the assignment, so the slot modal shows the group in the course list instead of a separate field.
 
 ---
 
 ## Task 28: Implement Prerequisite Groups Support
-**Status**: pending  
+**Status**: completed  
 **Requirements**: Req 21  
 **Description**: Add support for scheduling courses for prerequisite groups.
 
 ### Acceptance Criteria
-- [ ] Add prerequisite_group_id field to slot creation/edit modal
-- [ ] Display dropdown of prerequisite groups for selected section
-- [ ] Modify section conflict validation to only check students in prerequisite group
-- [ ] Display prerequisite group name badge on slots assigned to prerequisite groups
-- [ ] Allow multiple slots at same time for different prerequisite groups
-- [ ] Update grid display to show prerequisite group information
+- [x] Add prerequisite_group_id field to slot creation/edit modal
+- [x] Display dropdown of prerequisite groups for selected section
+- [x] Modify section conflict validation to only check students in prerequisite group
+- [x] Display prerequisite group name badge on slots assigned to prerequisite groups
+- [x] Allow multiple slots at same time for different prerequisite groups
+- [x] Update grid display to show prerequisite group information
+
+**Implementation note**: Same implementation as Task 27 (group type `prerequisite`).
 
 ---
 
 ## Task 29: Implement HOD Approval Workflow Integration
-**Status**: pending  
+**Status**: completed  
 **Requirements**: Req 18  
 **Description**: Integrate with HOD approval workflow when department autonomy is disabled.
 
 ### Acceptance Criteria
-- [ ] Check department autonomy setting before slot operations
-- [ ] Create timetable_changes record with status 'pending' when autonomy is disabled
-- [ ] Store old_values and new_values in change record
-- [ ] Display "Pending HOD Approval" badge on modified slots
-- [ ] Show approval status and HOD review notes to coordinator
-- [ ] Apply approved changes automatically
-- [ ] Discard rejected changes
-- [ ] Log approval workflow events to audit trail
+- [x] Check department autonomy setting before slot operations
+- [x] Create timetable_changes record with status 'pending' when autonomy is disabled
+- [x] Store old_values and new_values in change record
+- [x] Display "Pending HOD Approval" badge on modified slots
+- [x] Show approval status and HOD review notes to coordinator
+- [x] Apply approved changes automatically
+- [x] Discard rejected changes
+- [x] Log approval workflow events to audit trail
 
 ---
 
 ## Task 30: Implement Mobile Responsive Design
-**Status**: pending  
+**Status**: in progress  
 **Requirements**: Req 29  
 **Description**: Optimize timetable interface for mobile devices.
 
 ### Acceptance Criteria
-- [ ] Display grid in horizontally scrollable container on screens < 768px
-- [ ] Maintain cell sizes and readability on mobile
-- [ ] Stack filter controls vertically on mobile
-- [ ] Display modals in full-screen mode on mobile
+- [x] Display grid in horizontally scrollable container on screens < 768px
+- [x] Maintain cell sizes and readability on mobile
+- [x] Stack filter controls vertically on mobile
+- [x] Display modals in full-screen mode on mobile
 - [ ] Support touch gestures for scrolling and cell selection
 - [ ] Test on iOS and Android devices
-- [ ] Ensure all buttons and interactive elements are touch-friendly (min 44px tap target)
+- [x] Ensure all buttons and interactive elements are touch-friendly (min 44px tap target)
+
+**Implementation note**: Controls are at least 44px tall on touch screens (`@media (pointer: coarse)` in `index.css`). Testing on real iOS and Android devices is still to do.
 
 ---
 
 ## Task 31: Performance Optimization and Testing
-**Status**: pending  
+**Status**: in progress  
 **Requirements**: Req 30, NFR-7  
 **Description**: Optimize performance and verify all performance requirements are met.
 
@@ -492,29 +502,33 @@
 - [ ] Verify heatmap updates within 2 seconds
 - [ ] Verify UI interactions respond within 100ms
 - [ ] Implement memoization for expensive calculations
-- [ ] Optimize database queries with proper indexes
+- [x] Optimize database queries with proper indexes
 - [ ] Test concurrent editing by multiple coordinators
-- [ ] Add loading states for all async operations
+- [x] Add loading states for all async operations
 - [ ] Profile component render performance
+
+**Implementation note**: Pages are loaded on demand (`React.lazy`), which cut the main bundle from 804 kB to 465 kB. The timing targets have not been measured yet.
 
 ---
 
 ## Task 32: Integration Testing and Bug Fixes
-**Status**: pending  
+**Status**: in progress  
 **Requirements**: All  
 **Description**: Comprehensive testing and bug fixing before deployment.
 
 ### Acceptance Criteria
 - [ ] Test all CRUD operations (create, read, update, delete)
-- [ ] Test all validation rules with edge cases
-- [ ] Test conflict detection with overlapping scenarios
-- [ ] Test publish/unpublish workflow
-- [ ] Test audit trail logging
+- [x] Test all validation rules with edge cases
+- [x] Test conflict detection with overlapping scenarios
+- [x] Test publish/unpublish workflow
+- [x] Test audit trail logging
 - [ ] Test with multiple semesters and sections
 - [ ] Test with empty states (no semesters, no sections, no slots)
 - [ ] Test error handling for database failures
-- [ ] Test with different user roles (ensure only coordinators can edit)
+- [x] Test with different user roles (ensure only coordinators can edit)
 - [ ] Fix all identified bugs and edge cases
+
+**Implementation note**: Covered by the database test scripts (153 checks over the new migrations), the Vitest unit tests, the generator tests and browser smoke tests of the new and changed screens against a mock backend.
 
 ---
 
@@ -522,6 +536,6 @@
 **Estimated Effort**: 8-10 weeks (assuming 1 developer)  
 **Priority Order**: Tasks 1-6 (Foundation), Tasks 7-14 (Validation), Tasks 15-19 (Visualization & Publishing), Tasks 20-32 (Advanced Features)
 
-**Document Status**: Initial Draft  
+**Document Status**: Updated 2026-12-18  
 **Created**: 2025-01-30  
 **Author**: Kiro AI Assistant

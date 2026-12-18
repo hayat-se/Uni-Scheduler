@@ -5,9 +5,12 @@
 | | |
 |---|---|
 | **Pilot client** | Bahria University, Department of Software Engineering |
-| **Version** | V1 (in development) |
-| **Report date** | 13 December 2026 |
-| **Current stage** | Phases 1–2 complete, Phase 3 (timetable core) mostly complete |
+| **Version** | V1 (feature-complete and deployed) |
+| **Report date** | 18 December 2026 |
+| **Current stage** | All ten phases built; web app and generator live on Vercel |
+| **Live app** | https://uni-scheduler-gray.vercel.app |
+| **Source code** | https://github.com/hayat-se/Uni-Scheduler |
+| **PDF report** | [UniScheduler-Project-Report.pdf](UniScheduler-Project-Report.pdf) (with class diagrams and screenshots) |
 
 ---
 
@@ -31,6 +34,8 @@
 16. [Recommendations and Next Steps](#16-recommendations-and-next-steps)
 17. [Setup and Running](#17-setup-and-running)
 18. [Documentation Map](#18-documentation-map)
+- [Appendix A. Diagrams](#appendix-a-diagrams) (architecture and seven UML class diagrams)
+- [Appendix B. Screenshots](#appendix-b-screenshots)
 
 ---
 
@@ -42,11 +47,10 @@ The system has four separate portals (Admin, Head of Department, Coordinator, Te
 
 **Where it stands today:**
 
-- **Working:** authentication and the approval chain; the Admin and HOD portals; the Coordinator's master data (semesters, sections, courses, rooms, teachers); the full manual timetable editor with rule validation, conflict highlighting, a conflict heatmap, a teacher-availability warning, an audit trail, publish/unpublish and in-app notifications; the Teacher portal (dashboard, personal timetable, weekly availability); PDF export of timetables.
-- **Partial:** the HOD's review of timetable changes. The screen exists, but every change is currently auto-approved, so nothing ever reaches the review queue.
-- **Not started:** automatic timetable generation (Genetic Algorithm), leave and makeup classes, email notifications, automated tests and deployment.
+- **Working:** authentication and the approval chain; the Admin and HOD portals; the Coordinator's master data, including groups for prerequisite and special courses; the full timetable editor with rule validation, conflict highlighting, a heatmap, availability warnings, undo and redo, copying between sections, statistics, an audit trail, HOD approval of changes and publishing; **Auto-generate** with a genetic-algorithm service; leave requests, attendance, makeup classes and missed-hours monitoring; the Teacher portal; notifications for all 27 events with optional email; PDF export with an institutional layout; automated tests and CI.
+- **Left:** deploying (configuration is ready), matching the university's official PDF template, and testing on real phones.
 
-The codebase is about 8,400 lines of React across 23 pages, backed by a 20-table Supabase schema and roughly 1,000 lines of SQL migrations.
+The codebase is about 14,500 lines of React and JavaScript across 33 pages, a 680-line Python generator service, and about 3,400 lines of SQL migrations for a 21-table Supabase schema, with unit, generator and database tests.
 
 ---
 
@@ -69,9 +73,9 @@ Timetables in the department are built by hand. That is slow and error-prone:
 4. Show clashes immediately: highlighted cells, conflict counts and a heatmap.
 5. Keep a full audit trail of every timetable change.
 6. Publish timetables and notify the people affected.
-7. *(Planned)* Generate a complete, clash-free timetable automatically in under 30 seconds.
-8. *(Planned)* Handle teacher leave, makeup classes and missed-hours monitoring.
-9. *(Planned)* Export timetables to PDF in the university's format.
+7. Generate a complete, clash-free timetable automatically in under 30 seconds.
+8. Handle teacher leave, makeup classes and missed-hours monitoring.
+9. Export timetables to PDF in the university's format.
 
 ---
 
@@ -90,8 +94,8 @@ New accounts are **inactive** until approved, and they see a "Pending Approval" 
 
 - **Admin**: manages departments and all users, and approves HODs.
 - **HOD**: approves Coordinators, assigns courses to teachers per section, views teacher profiles, views published timetables, toggles Coordinator autonomy and reviews timetable changes.
-- **Coordinator**: approves Teachers, manages semesters, sections, courses and rooms, and builds, validates and publishes timetables.
-- **Teacher**: views their own timetable and sets weekly availability; *(planned)* requests leave and responds to makeup classes.
+- **Coordinator**: approves Teachers, manages semesters, sections, groups, courses and rooms, builds (or auto-generates), validates and publishes timetables, and runs the semester: leave requests, attendance, makeup classes and missed-hours levels.
+- **Teacher**: views their own timetable, sets weekly availability, requests leave, and asks for or answers makeup classes.
 
 ---
 
@@ -109,20 +113,23 @@ flowchart LR
 
     subgraph Supabase
         SA["Supabase Auth<br/>(JWT sessions)"]
-        DB[("PostgreSQL<br/>20 tables")]
+        DB[("PostgreSQL<br/>21 tables")]
         RLS["Row-Level Security<br/>policies"]
         TRG["Triggers & functions<br/>handle_new_user · guard_user_update<br/>sync_department_heads · reject_user"]
         RT["Realtime<br/>(notifications)"]
     end
 
-    GA["Planned: Python FastAPI<br/>Genetic Algorithm"]
+    GA["Python FastAPI<br/>Genetic Algorithm (Vercel)"]
+    EF["Edge Function<br/>send-notification-email"]
+    RS["Resend<br/>(email)"]
 
     UI --> AUTH --> SA
     UI --> VAL --> DB
     UI -->|queries| RLS --> DB
     DB --- TRG
     DB --> RT -->|live bell updates| UI
-    UI -.-> GA
+    UI -->|Auto-generate| GA
+    DB -->|webhook on new notification| EF --> RS
 ```
 
 **Request flow:** the browser signs in with Supabase Auth and receives a JWT. Every database query carries that token, and PostgreSQL's RLS policies decide row by row what the user may read or change, based on their role and department.
@@ -142,10 +149,11 @@ flowchart LR
 | Dates | date-fns | Date formatting |
 | Backend | Supabase | PostgreSQL, Auth, RLS, Realtime |
 | Linting | ESLint 8 + React plugins | Code quality |
-| *Planned* | Python FastAPI, Genetic Algorithm on Render.com | Automatic timetable generation |
-| *Planned* | Resend.com | Email notifications |
-| *Planned* | jsPDF | PDF export |
-| *Planned* | Vercel | Frontend hosting |
+| Generator | Python 3.12, FastAPI, genetic algorithm (`ga-service/`) | Automatic timetable generation |
+| Email | Supabase Edge Function + Resend | Email copies of notifications |
+| PDF | jsPDF | Timetable PDF export |
+| Testing | Vitest, pytest, GitHub Actions | Unit tests and continuous integration |
+| Hosting | Vercel (web app and generator) | Deployment |
 
 ---
 
@@ -203,20 +211,20 @@ Uni Scheduler/
 
 ## 8. Database Design
 
-The database has **20 tables**, defined in [`supabase/migrations/20261007000001_schema.sql`](supabase/migrations/20261007000001_schema.sql).
+The database has **21 tables**: 20 defined in [`supabase/migrations/20261007000001_schema.sql`](supabase/migrations/20261007000001_schema.sql), and `missed_hours_alerts`, added by `20261218000002_leave_makeup_attendance.sql`.
 
 ### 8.1 Tables by area
 
 | Area | Tables | Used by the app today? |
 |---|---|---|
 | **Organisation** | `departments`, `users`, `department_settings` | Yes |
-| **Academic data** | `semesters`, `sections`, `courses`, `rooms`, `special_groups` | Yes (except `special_groups`) |
+| **Academic data** | `semesters`, `sections`, `courses`, `rooms`, `special_groups` | Yes |
 | **Teaching** | `course_assignments`, `teacher_availability` | Yes |
 | **Timetable** | `timetable_slots`, `timetable_changes` | Yes |
 | **Notifications** | `notifications` | Yes |
-| **Attendance** | `class_attendance`, `missed_hours_config` | Read only (HOD teacher profiles) |
-| **Leave and makeup** | `leave_requests`, `makeup_classes`, `makeup_requests` | No (planned) |
-| **System** | `audit_log`, `availability_refresh_requests` | No (planned) |
+| **Attendance** | `class_attendance`, `missed_hours_config`, `missed_hours_alerts` | Yes |
+| **Leave and makeup** | `leave_requests`, `makeup_classes`, `makeup_requests` | Yes |
+| **System** | `audit_log`, `availability_refresh_requests` | Yes |
 
 ### 8.2 Core relationships
 
@@ -256,7 +264,7 @@ Security is enforced **in the database**, so the rules hold even if someone call
 
 ### 9.1 Row-Level Security
 
-All 20 tables have RLS enabled ([`20261007000003_rls.sql`](supabase/migrations/20261007000003_rls.sql)). Two helper functions, `get_user_role()` and `get_user_department()`, return nothing for an account that is not yet active, so a pending account matches no policy.
+All 21 tables have RLS enabled ([`20261007000003_rls.sql`](supabase/migrations/20261007000003_rls.sql)). Two helper functions, `get_user_role()` and `get_user_department()`, return nothing for an account that is not yet active, so a pending account matches no policy.
 
 | Data | Who can read | Who can change |
 |---|---|---|
@@ -300,27 +308,34 @@ All 20 tables have RLS enabled ([`20261007000003_rls.sql`](supabase/migrations/2
 ### 10.3 HOD portal
 - **Dashboard:** department overview and recent timetable changes
 - **Approvals:** approve, reject or deactivate Coordinators
-- **Course assignment:** assign a teacher to a course for a section and semester
-- **Teacher profiles:** assigned courses, availability grid, attendance and scheduled slots
+- **Course assignment:** assign a teacher to a course for a section and semester, taught to the whole section or to one of its groups
+- **Teacher profiles:** assigned courses, availability grid, hours to make up (missed and cancelled classes, by class length) against the department's alert levels
 - **Timetable (read-only):** published timetables by semester and section; opens directly from a notification link (`?section=<id>`)
-- **Change review:** approve or reject pending timetable changes, with a note
-- **Settings:** turn Coordinator autonomy on or off
+- **Change review:** with Coordinator autonomy off, every class the Coordinator adds, changes or removes (and "clear all") arrives as a request. The HOD approves it, which applies it after a fresh clash check, or rejects it with a note. The Coordinator is notified either way
+- **Settings:** turn Coordinator autonomy on or off (off by default: changes need HOD approval)
 
 ### 10.4 Coordinator portal
 - **Dashboard:** department overview
 - **Approvals:** approve, reject or deactivate Teachers
-- **Master data:** semesters, sections, courses, rooms and the teacher list
-- **Timetable editor:** see [Section 11](#11-the-timetable-engine)
+- **Master data:** semesters, sections, groups (prerequisite or special courses, 10–25 students, within one section), courses, rooms and the teacher list; from the teacher list the Coordinator can ask all teachers to update their availability by a deadline
+- **Timetable editor:** see [Section 11](#11-the-timetable-engine), including **Auto-generate**: the genetic-algorithm service drafts a clash-free timetable for the section (Quick 10 s or Thorough 30 s), the Coordinator previews it, and it is checked again before it replaces the section's classes (or goes to the HOD for approval)
+- **Leave requests:** approve or reject teachers' planned and emergency leave, with a note; copy a cancellation notice for Microsoft Teams
+- **Attendance:** mark each day's classes conducted, missed or cancelled
+- **Makeup classes:** arrange a makeup for a missed class from suggested free times (Recommended mode: the teacher accepts or declines within 48 hours) or at a chosen time (Manual mode); record whether it was held; copy a Teams announcement
+- **Missed hours:** set the warning, alert and critical levels for the semester and see each teacher's hours to make up
 
 ### 10.5 Teacher portal
 - **Dashboard:** courses, classes and teaching hours per week, today's (or the next) classes, and a reminder if availability has not been set for the semester
 - **My Timetable:** published classes across all sections for a chosen semester, a course list with scheduled hours, and PDF export
 - **Availability:** a weekly grid per semester to mark unavailable slots (a whole day can be switched at once); the Coordinator is warned when scheduling a class in one of them
+- **Leave:** request planned or emergency leave for chosen classes on a date, and withdraw a pending request
+- **Makeup classes:** hours to make up and the alert level, proposed makeup times to accept or decline, requests for a makeup with up to three preferred times, and upcoming makeups
 
 ### 10.6 Notifications
 - A bell in each portal with an unread count, updated live through Supabase Realtime
 - Clicking a notification opens the related page
-- Currently sent for one event: **timetable published** (to the section's teachers and the HOD)
+- Raised by database triggers for all 27 events: account approvals, course assignments, timetable publishing and change requests, leave, makeup classes, missed-hours levels and availability requests
+- An email copy of each notification through a Supabase Edge Function and Resend; each user turns email on or off from the bell
 
 ---
 
@@ -370,6 +385,10 @@ Every create and edit runs through `validateSlot()`, which applies seven checks.
 | Publish | Warns if conflicts remain, publishes every slot in the section and notifies teachers and the HOD |
 | Publish lock | A published timetable cannot be edited until it is unpublished |
 | Clear All | Deletes every slot in a section after confirmation, logged as a bulk delete |
+| Undo and redo | Steps back and forward through the last 20 changes (buttons, Ctrl+Z, Ctrl+Y); each step is checked against the rules and logged |
+| Copy to another section | Copies a section's classes into another section of the semester, with that section's own teachers; a class that would clash is left out and the reason is shown |
+| Statistics panel | Scheduled hours, conflicts, unscheduled courses, average teacher load and room utilisation for the semester |
+| Availability marks | The course dropdown marks a teacher who has said they cannot teach at the chosen time |
 
 ---
 
@@ -426,15 +445,15 @@ flowchart LR
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Foundation: database, RLS, auth, Admin portal | ✅ Complete |
-| 2 | HOD portal | ✅ Complete, except the change-approval workflow |
-| 3 | Timetable core: grid, editing, validation, heatmap, audit, publishing | 🟡 Core and availability warning complete; extras pending |
-| 4 | Automatic generation (FastAPI + Genetic Algorithm) | ⬜ Not started |
-| 5 | Leave, makeup classes, hours monitoring | ⬜ Not started (tables exist) |
-| 6 | Teacher portal | 🟡 Dashboard, timetable and availability done; leave and makeup wait for phase 5 |
-| 7 | Notifications: email and the full set of 27 events | 🟡 In-app publish notification only |
-| 8 | PDF export | 🟡 Generic A4 export done; institutional template pending |
-| 9 | Testing and polish | ⬜ Not started |
-| 10 | Deployment (Vercel and Render) | ⬜ Not started |
+| 2 | HOD portal | ✅ Complete |
+| 3 | Timetable core: grid, editing, validation, heatmap, audit, publishing | ✅ Complete, including groups and Auto-generate |
+| 4 | Automatic generation (FastAPI + Genetic Algorithm) | ✅ Complete (`ga-service/`) |
+| 5 | Leave, makeup classes, hours monitoring | ✅ Complete |
+| 6 | Teacher portal | ✅ Complete |
+| 7 | Notifications: email and the full set of 27 events | ✅ Complete (email needs the database webhook set up) |
+| 8 | PDF export | 🟡 Institutional layout done; the official template was not available |
+| 9 | Testing and polish | ✅ Unit, generator, database and browser tests; CI; touch-size controls; pages loaded on demand |
+| 10 | Deployment | ✅ Live on Vercel: web app and generator (`vercel.json`, `ga-service/vercel.json`, `docs/DEPLOYMENT.md`); `render.yaml` kept as an alternative for the generator |
 
 ### 13.2 Requirement coverage
 
@@ -444,23 +463,22 @@ Taken from [`REQUIREMENTS.md`](REQUIREMENTS.md) and checked against the code:
 |---|---|---|---|
 | Authentication | 8 | 0 | 0 |
 | Admin portal | 5 | 0 | 0 |
-| HOD portal | 7 | 1 | 0 |
+| HOD portal | 8 | 0 | 0 |
 | Coordinator master data | 7 | 0 | 0 |
-| Timetable core | 15 | 2 | 5 |
-| Notifications | 2 | 0 | 2 |
-| Teacher portal | 2 | 0 | 3 |
-| Leave and makeup | 0 | 0 | 6 |
-| **Total** | **46** | **3** | **16** |
+| Timetable core | 21 | 1 | 0 |
+| Notifications | 4 | 0 | 0 |
+| Teacher portal | 5 | 0 | 0 |
+| Leave and makeup | 6 | 0 | 0 |
+| **Total** | **64** | **1** | **0** |
 
-About 70% of the V1 requirements are implemented. What remains is mostly auto-generation, the HOD approval workflow, and the leave and makeup module.
+64 of the 65 V1 requirements are implemented. The one partial item is the PDF's exact institutional template, which was not available.
 
-### 13.3 Phase 3 items still open
+### 13.3 Still open
 
-- Special and prerequisite groups (parallel classes for subgroups of a section)
-- Copying one section's timetable to another
-- PDF export in the exact institutional template
-- A statistics panel (hours, room utilisation, teacher load, unscheduled assignments)
-- Undo and redo
+- PDF export in the university's exact template (needs the official template)
+- Testing on real iOS and Android devices, and measuring the timing targets (Phase 3 tasks 30–31)
+- Email copies of notifications need a Resend key, the Edge Function and the database webhook on each Supabase project (`docs/DEPLOYMENT.md`)
+- A pre-publish completeness check: publishing warns about clashes, but not yet about courses with hours still unscheduled
 
 ---
 
@@ -476,7 +494,8 @@ About 70% of the V1 requirements are implemented. What remains is mostly auto-ge
 | 3–4 May 2026 | Clear All, HOD timetable view fixes, department link fixes |
 | 30 Sep 2026 | Requirements document rewritten with implementation status |
 | 7 Oct 2026 | Database rebuilt as clean Supabase migrations with rewritten access rules; registration, notification, history, reject and publish-lock fixes |
-| 17 Dec 2026 | Project folder cleaned; Teacher portal (dashboard, timetable, availability); semester-scoped and faster clash checks; availability warning; PDF export; notification and text fixes |
+| 17 Dec 2026 | Project folder cleaned; Teacher portal (dashboard, timetable, availability); semester-scoped and faster clash checks; availability warning; PDF export; notification and text fixes; HOD approval workflow |
+| 18 Dec 2026 | Copying a timetable to another section; statistics panel; undo and redo; unavailable teachers marked in the course dropdown; groups; Auto-generate (genetic algorithm service); leave, makeup classes, attendance and missed hours; e-mail notifications; database clash trigger; unit, generator, database and browser tests; CI; deployment on Vercel; project report with class diagrams and screenshots |
 
 ---
 
@@ -489,10 +508,10 @@ I read the code to confirm the status above, and found the following issues. Ite
 | # | Issue | Where | Effect |
 |---|---|---|---|
 | 1 | *Fixed.* **Clash checks ignored the semester.** They now look only at sections of the selected semester. The teacher and room clash queries filter only by day and time, across every section in the department. Saved slots never get a `semester_id`, so they cannot be filtered by semester either. | `coordinator/TimetablePage.jsx`: `validateTeacherConflict`, `validateRoomConflict`, slot insert | Once a second semester exists, last semester's classes will block this semester's timetable with false clashes. |
-| 2 | **Clashes are only checked in the browser.** The database has no rule that prevents two overlapping slots for the same teacher or room. | `timetable_slots` table | Two Coordinators saving at the same moment, or a direct API call, can create a real clash. This weakens requirement NFR-9. |
-| 3 | **The HOD review workflow is not connected.** Every change is logged as `approved`, and the Coordinator page never reads the autonomy setting. Approving or rejecting in the HOD screen only changes the record's status; it does not apply or undo the change. | `logTimetableChange` (status hard-coded); `HODSettingsPage`; `hod/TimetablePage.jsx` | The autonomy toggle has no effect, and the HOD's review queue is always empty. |
+| 2 | *Fixed.* The `validate_timetable_slot` trigger now rejects a class that clashes with a teacher, room or section in the same semester. Previously: **Clashes are only checked in the browser.** The database has no rule that prevents two overlapping slots for the same teacher or room. | `timetable_slots` table | Two Coordinators saving at the same moment, or a direct API call, can create a real clash. This weakens requirement NFR-9. |
+| 3 | *Fixed.* Changes now become pending requests when autonomy is off, and the HOD's decision applies or discards them in the database. Previously: **The HOD review workflow was not connected.** Every change is logged as `approved`, and the Coordinator page never reads the autonomy setting. Approving or rejecting in the HOD screen only changes the record's status; it does not apply or undo the change. | `logTimetableChange` (status hard-coded); `HODSettingsPage`; `hod/TimetablePage.jsx` | The autonomy toggle has no effect, and the HOD's review queue is always empty. |
 | 4 | *Fixed* (the page now exists). **Teacher notifications led nowhere.** Publish notifications link teachers to `/teacher/timetable`, which does not exist. | `sendPublishNotifications` | Teachers land on the "Coming soon" page. |
-| 5 | **A 3 CH course can be left half-scheduled.** The first session of a 3 CH course is accepted on its own, and nothing checks for the second before publishing. Unscheduled course assignments are not reported either. | `validateTheory3CHRules`, publish flow | A section can be published with missing class hours. |
+| 5 | *Partly fixed* (the statistics panel now lists courses with hours still missing). **A 3 CH course can be left half-scheduled.** The first session of a 3 CH course is accepted on its own, and nothing checks for the second before publishing. | `validateTheory3CHRules`, publish flow | A section can still be published with missing class hours: publishing does not warn about them. |
 
 ### 15.2 Performance
 
@@ -500,9 +519,9 @@ I read the code to confirm the status above, and found the following issues. Ite
 
 ### 15.3 Maintainability
 
-- `coordinator/TimetablePage.jsx` is 2,647 lines in one component: data loading, seven validators, four modals, publishing, notifications and the grid. Moving the validators into a `src/lib/timetableRules.js` module would make them testable and reusable by the planned auto-generator.
+- `coordinator/TimetablePage.jsx` is 3,293 lines in one component: data loading, seven validators, the modals, publishing, approval requests, undo and redo, notifications and the grid. The statistics and copy logic were written as separate modules (`src/lib/timetableStats.js`, `src/lib/timetableCopy.js`). Moving the validators into a `src/lib/timetableRules.js` module would make them testable and reusable by the planned auto-generator.
 - *Fixed.* The grid constants (`DAYS`, `SLOTS`, the Friday rule) now live in `src/lib/timetable.js`.
-- **There are no automated tests.** The scheduling rules are pure logic and would be straightforward to unit-test.
+- *Fixed.* Vitest unit tests (`src/lib/__tests__/`) and generator tests (`ga-service/tests/`) now run in GitHub Actions on every push. Previously: **There are no automated tests.**
 
 ### 15.4 Documentation and housekeeping
 
@@ -511,7 +530,7 @@ I read the code to confirm the status above, and found the following issues. Ite
 
 ### 15.5 Build and lint
 
-- `npm run build` and `npm run lint` both pass. The build warns that the main JavaScript bundle is over 500 kB; splitting routes with `React.lazy` would fix this.
+- `npm run build` and `npm run lint` both pass. *Fixed:* pages now load on demand with `React.lazy`, which removed the warning about a main bundle over 500 kB.
 
 ---
 
@@ -520,9 +539,9 @@ I read the code to confirm the status above, and found the following issues. Ite
 **Short term (fix before adding features):**
 
 1. ~~Restrict clash checks to the selected semester.~~ Done.
-2. Add database-level protection against teacher and room double-booking: an exclusion constraint, or a validation trigger.
+2. ~~Add database-level protection against teacher and room double-booking.~~ Done (validation trigger).
 3. ~~Load the slots once and validate in memory.~~ Done.
-4. Either connect the autonomy setting (create `pending` changes when autonomy is off, and apply them on approval), or hide the toggle until that work is done.
+4. ~~Connect the autonomy setting to an approval workflow.~~ Done.
 5. ~~Fix the teacher notification link.~~ Done.
 
 **Medium term (finish V1):**
@@ -530,14 +549,16 @@ I read the code to confirm the status above, and found the following issues. Ite
 6. ~~**Teacher portal**: personal timetable and availability editor.~~ Done.
 7. **Pre-publish completeness check**: every assignment fully scheduled and every 3 CH course has both sessions.
 8. **PDF export**: a generic A4 export is done; match the institutional template once a sample is available.
-9. **Leave and makeup module**: the tables exist but are locked to admins; add policies and screens.
+9. ~~**Leave and makeup module**.~~ Done, with attendance and missed-hours tracking.
 
 **Longer term:**
 
-10. **Auto-generation service** (FastAPI and a Genetic Algorithm) that reuses the same rule definitions as the editor.
-11. **Email notifications** through Resend, and the full set of 27 notification events.
-12. **Tests**: unit tests for the rules, plus end-to-end tests for the approval chain and the publish flow.
-13. **Deployment** to Vercel (frontend), with the algorithm service on Render.
+10. ~~**Auto-generation service** (FastAPI and a Genetic Algorithm).~~ Done (`ga-service/`).
+11. ~~**Email notifications** through Resend, and the full set of 27 notification events.~~ Done.
+12. ~~**Tests**.~~ Done: unit, generator, database and browser tests, and CI.
+13. ~~**Deployment**.~~ Done: web app and generator on Vercel.
+
+**Next:** a student portal, the official PDF template, exam scheduling, multi-campus support, and integration with the university's ERP and LMS.
 
 ---
 
@@ -558,6 +579,7 @@ VITE_SUPABASE_ANON_KEY=<your-anon-key>
 supabase/migrations/20261007000001_schema.sql
 supabase/migrations/20261007000002_functions.sql
 supabase/migrations/20261007000003_rls.sql
+supabase/migrations/20261217000001_hod_approval.sql
 supabase/seed.sql            # optional sample data
 
 # 4. Create the first admin
@@ -584,3 +606,165 @@ npm run preview    # serve the production build
 | [`.kiro/specs/phase-3-timetable-core/`](../.kiro/specs/phase-3-timetable-core/) | Phase 3 requirements, design and task breakdown |
 | [`supabase/migrations/`](../supabase/migrations/) | **Source of truth** for the database |
 | `UniScheduler-SRS-v1-0.docx` | Full Software Requirements Specification (not in the repository) |
+| [`UniScheduler-Project-Report.pdf`](UniScheduler-Project-Report.pdf) | The project report as a PDF: design, class diagrams, screenshots, testing |
+| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Deploying the database, generator, e-mail and web app |
+| [`diagrams/`](diagrams/), [`screenshots/`](screenshots/), [`videos/`](videos/) | UML and architecture diagrams, screens of every portal, demo recordings |
+
+---
+
+## Appendix A. Diagrams
+
+Drawn with Graphviz from the code: the database migrations, `ga-service/` and `src/`. Each image has its `.dot` source next to it in [`diagrams/`](diagrams/). In the domain diagrams (1 to 4) each class is a database table: the attributes are its main columns and the operations are the database functions and triggers that act on it.
+
+Notation: filled diamond = composition, hollow diamond = aggregation, arrow = navigable association, dashed arrow = dependency, hollow triangle = inheritance, dashed box = a class shown in full in another diagram.
+
+### A.1 System architecture
+
+The web app, Supabase, the generator service and e-mail.
+
+![System architecture](diagrams/architecture.svg)
+
+### A.2 Class diagram 1: organisation
+
+Users, departments and the academic structure. A course assignment links a course and a teacher to a section, or to one of its special groups.
+
+![Class diagram 1: organisation](diagrams/class-1-organisation.svg)
+
+### A.3 Class diagram 2: timetable
+
+Timetable classes and change control. Every change is a TimetableChange; when autonomy is off it stays pending until the HOD reviews it.
+
+![Class diagram 2: timetable](diagrams/class-2-timetable.svg)
+
+### A.4 Class diagram 3: availability and notifications
+
+Teacher availability, notifications, e-mail and the audit log.
+
+![Class diagram 3: availability and notifications](diagrams/class-3-availability-notifications.svg)
+
+### A.5 Class diagram 4: leave and makeup
+
+Leave requests, makeup requests and classes, attendance and missed-hours alerts.
+
+![Class diagram 4: leave and makeup](diagrams/class-4-leave-makeup.svg)
+
+### A.6 Class diagram 5: generator API
+
+The generator's request and response models (Pydantic), served by the FastAPI app.
+
+![Class diagram 5: generator API](diagrams/class-5-generator-api.svg)
+
+### A.7 Class diagram 6: genetic algorithm
+
+A Problem holds the class sessions to place, and scores, crosses, mutates and improves candidate timetables.
+
+![Class diagram 6: genetic algorithm](diagrams/class-6-generator-engine.svg)
+
+### A.8 Class diagram 7: front end
+
+Main front-end components: the router, sign-in context, portal layouts, timetable pages and shared modules.
+
+![Class diagram 7: front end](diagrams/class-7-frontend.svg)
+
+---
+
+## Appendix B. Screenshots
+
+The running application with sample data for the Department of Software Engineering (Fall 2026). Full-size images are in [`screenshots/`](screenshots/). Two screen recordings are in [`videos/`](videos/): the [Teacher portal](videos/demo-1-teacher-portal.mp4), and [Auto-generate with HOD approval](videos/demo-2-generate-and-approve.mp4).
+
+### B.1 Sign-in
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/sign-in-role-select.png" alt="Home page: choose a role to sign in or register"><br>Home page: choose a role to sign in or register</td>
+<td width="50%" valign="top"><img src="screenshots/sign-in-coordinator.png" alt="Coordinator sign-in"><br>Coordinator sign-in</td>
+</tr>
+</table>
+
+### B.2 Admin portal
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/admin-dashboard.png" alt="Admin dashboard"><br>Admin dashboard</td>
+<td width="50%" valign="top"><img src="screenshots/admin-departments.png" alt="Departments with their HOD and coordinator"><br>Departments with their HOD and coordinator</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/admin-users.png" alt="Users, roles and account status"><br>Users, roles and account status</td>
+<td width="50%" valign="top"><img src="screenshots/admin-hod-approvals.png" alt="HOD registrations waiting for approval"><br>HOD registrations waiting for approval</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/admin-activity-log.png" alt="Activity log"><br>Activity log</td>
+<td width="50%"></td>
+</tr>
+</table>
+
+### B.3 Coordinator portal
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/coordinator-timetable-builder.png" alt="Timetable builder: statistics, clash badges and a change waiting for HOD approval"><br>Timetable builder: statistics, clash badges and a change waiting for HOD approval</td>
+<td width="50%" valign="top"><img src="screenshots/coordinator-auto-generate.png" alt="Auto-generate: a clash-free draft from the genetic algorithm"><br>Auto-generate: a clash-free draft from the genetic algorithm</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/coordinator-change-history.png" alt="Change history with before and after values"><br>Change history with before and after values</td>
+<td width="50%" valign="top"><img src="screenshots/coordinator-heatmap.png" alt="Clash heatmap of the week"><br>Clash heatmap of the week</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/coordinator-dashboard.png" alt="Coordinator dashboard"><br>Coordinator dashboard</td>
+<td width="50%" valign="top"><img src="screenshots/coordinator-groups.png" alt="Special and prerequisite groups"><br>Special and prerequisite groups</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/coordinator-teachers.png" alt="Teachers, with a request to update availability"><br>Teachers, with a request to update availability</td>
+<td width="50%" valign="top"><img src="screenshots/coordinator-courses.png" alt="Courses with credit hours and type"><br>Courses with credit hours and type</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/coordinator-rooms.png" alt="Classrooms and labs"><br>Classrooms and labs</td>
+<td width="50%" valign="top"><img src="screenshots/coordinator-teacher-approvals.png" alt="Teacher registrations waiting for approval"><br>Teacher registrations waiting for approval</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/coordinator-leave-requests.png" alt="Leave requests waiting for a decision"><br>Leave requests waiting for a decision</td>
+<td width="50%" valign="top"><img src="screenshots/coordinator-makeup-classes.png" alt="Makeup classes: requests, missed classes and proposals"><br>Makeup classes: requests, missed classes and proposals</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/coordinator-attendance.png" alt="Attendance: held, missed or cancelled"><br>Attendance: held, missed or cancelled</td>
+<td width="50%" valign="top"><img src="screenshots/coordinator-missed-hours.png" alt="Missed hours with warning, alert and critical levels"><br>Missed hours with warning, alert and critical levels</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/notifications.png" alt="Notifications, with the e-mail switch"><br>Notifications, with the e-mail switch</td>
+<td width="50%"></td>
+</tr>
+</table>
+
+### B.4 HOD portal
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/hod-dashboard.png" alt="HOD dashboard with pending changes"><br>HOD dashboard with pending changes</td>
+<td width="50%" valign="top"><img src="screenshots/hod-pending-changes.png" alt="Reviewing timetable change requests"><br>Reviewing timetable change requests</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/hod-course-assignment.png" alt="Course assignment"><br>Course assignment</td>
+<td width="50%" valign="top"><img src="screenshots/hod-teacher-profiles.png" alt="Teacher profile: courses, hours to make up, availability"><br>Teacher profile: courses, hours to make up, availability</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/hod-timetable.png" alt="Published section timetable"><br>Published section timetable</td>
+<td width="50%" valign="top"><img src="screenshots/hod-settings.png" alt="Department settings: coordinator autonomy"><br>Department settings: coordinator autonomy</td>
+</tr>
+</table>
+
+### B.5 Teacher portal
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/teacher-dashboard.png" alt="Teacher dashboard with a makeup proposal and a missed-hours warning"><br>Teacher dashboard with a makeup proposal and a missed-hours warning</td>
+<td width="50%" valign="top"><img src="screenshots/teacher-timetable.png" alt="Personal weekly timetable across sections"><br>Personal weekly timetable across sections</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/teacher-availability.png" alt="Availability: slots the teacher cannot teach"><br>Availability: slots the teacher cannot teach</td>
+<td width="50%" valign="top"><img src="screenshots/teacher-leave.png" alt="Leave request form and history"><br>Leave request form and history</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/teacher-makeup.png" alt="Makeup classes: accept or decline a proposal"><br>Makeup classes: accept or decline a proposal</td>
+<td width="50%" valign="top"><img src="screenshots/teacher-mobile.png" alt="Teacher dashboard on a phone"><br>Teacher dashboard on a phone</td>
+</tr>
+</table>

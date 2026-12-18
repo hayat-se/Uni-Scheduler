@@ -1,0 +1,25 @@
+digraph G {
+  graph [rankdir=TB, newrank=true, nodesep=0.32, ranksep=0.5, pad=0.12, bgcolor="white", fontname="Arial", splines=true];
+  node [shape=plain, fontname="Arial", fontsize=10, fontcolor="#111111"];
+  edge [fontname="Arial", fontsize=8.5, color="#333333", fontcolor="#222222", arrowsize=0.8, penwidth=1, labelfontsize=8.5, labeldistance=1.6, labelangle=-28];
+  "GenerateRequest" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>GenerateRequest</B></TD></TR></TABLE>>];
+  "ga" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«module»</FONT><BR/><B>ga.py</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ ELITE, TOURNAMENT, PATIENCE<BR/>+ CROSSOVER_RATE, LOCAL_SEARCH_RATE</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ generate(request): dict<BR/>+ tournament(scored, rng): list<BR/>+ session_plan(course_type, credit_hours): tuple<BR/>+ mask_of(start, length): int</TD></TR></TABLE>>];
+  "GenerateResponse" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>GenerateResponse</B></TD></TR></TABLE>>];
+  "Problem" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Problem</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ section_name: str<BR/>+ sessions: list[Session]<BR/>+ rooms: list[Room]<BR/>+ room_busy<BR/>+ pairs</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ evaluate(genes): float<BR/>+ greedy_genes(rng): list<BR/>+ random_genes(rng): list<BR/>+ crossover(a, b, rng): list<BR/>+ mutate(genes, rng, rate)<BR/>+ improve(genes, rng): list<BR/>+ assign_rooms(day, mask)<BR/>+ result(genes): dict</TD></TR></TABLE>>];
+  "ValueError" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>ValueError</B></TD></TR></TABLE>>];
+  "Session" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«dataclass»</FONT><BR/><B>Session</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ assignment_id: str<BR/>+ code: str<BR/>+ teacher_id: str<BR/>+ group_id: str<BR/>+ length: int<BR/>+ slot_type: str<BR/>+ is_lab: bool<BR/>+ rooms: list<BR/>+ placements: list</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ label(): str<BR/>+ teacher(): str</TD></TR></TABLE>>];
+  "InfeasibleError" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«exception»</FONT><BR/><B>InfeasibleError</B></TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  { rank=same; "GenerateRequest"; "ga"; "GenerateResponse"; }
+  { rank=same; "Problem"; "ValueError"; }
+  "Problem" -> "ValueError" [style=invis, weight=2];
+  "GenerateRequest" -> "Problem" [style=invis, weight=0];
+  { rank=same; "Session"; "InfeasibleError"; }
+  "Session" -> "InfeasibleError" [style=invis, weight=2];
+  "Problem" -> "Session" [style=invis, weight=0];
+  "GenerateRequest" -> "ga" [dir=both, arrowtail=vee, arrowhead=none, style=dashed, label="reads"];
+  "ga" -> "GenerateResponse" [dir=both, arrowtail=none, arrowhead=vee, style=dashed, label="builds"];
+  "ga" -> "Problem" [dir=both, arrowtail=none, arrowhead=vee, style=dashed, label="creates"];
+  "Problem" -> "Session" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="1..*"];
+  "Problem" -> "InfeasibleError" [dir=both, arrowtail=none, arrowhead=vee, style=dashed, label="raises"];
+  "ValueError" -> "InfeasibleError" [dir=both, arrowtail=empty, arrowhead=none];
+}

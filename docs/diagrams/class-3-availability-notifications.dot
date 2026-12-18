@@ -1,0 +1,30 @@
+digraph G {
+  graph [rankdir=TB, newrank=true, nodesep=0.32, ranksep=0.5, pad=0.12, bgcolor="white", fontname="Arial", splines=true];
+  node [shape=plain, fontname="Arial", fontsize=10, fontcolor="#111111"];
+  edge [fontname="Arial", fontsize=8.5, color="#333333", fontcolor="#222222", arrowsize=0.8, penwidth=1, labelfontsize=8.5, labeldistance=1.6, labelangle=-28];
+  "TeacherAvailability" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>TeacherAvailability</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ day: Day<BR/>+ slot_number: Int<BR/>+ is_available: Boolean<BR/>+ special_case_note: String</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "AvailabilityRefreshRequest" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>AvailabilityRefreshRequest</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ deadline: DateTime<BR/>+ message: String</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ after_availability_refresh_request()</TD></TR></TABLE>>];
+  "User" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>User</B></TD></TR></TABLE>>];
+  "Semester" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>Semester</B></TD></TR></TABLE>>];
+  "Department" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>Department</B></TD></TR></TABLE>>];
+  "SendNotificationEmail" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«edge function»</FONT><BR/><B>SendNotificationEmail</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ RESEND_API_KEY<BR/>+ WEBHOOK_SECRET</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ handle(webhook): Response<BR/>+ isTestAddress(email): Boolean</TD></TR></TABLE>>];
+  "Notification" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Notification</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ type: String<BR/>+ title: String<BR/>+ body: String<BR/>+ link: String<BR/>+ is_read: Boolean<BR/>+ emailed_at: DateTime</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ notify_user()<BR/>+ guard_notification_update()</TD></TR></TABLE>>];
+  "AuditLog" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>AuditLog</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ action: String<BR/>+ entity_type: String<BR/>+ entity_id: UUID<BR/>+ old_values: JSON<BR/>+ new_values: JSON</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ write_audit_log()</TD></TR></TABLE>>];
+  { rank=same; "TeacherAvailability"; "AvailabilityRefreshRequest"; }
+  "TeacherAvailability" -> "AvailabilityRefreshRequest" [style=invis, weight=2];
+  { rank=same; "User"; "Semester"; "Department"; }
+  "User" -> "Semester" [style=invis, weight=2];
+  "Semester" -> "Department" [style=invis, weight=2];
+  "TeacherAvailability" -> "User" [style=invis, weight=0];
+  { rank=same; "SendNotificationEmail"; "Notification"; "AuditLog"; }
+  "Notification" -> "AuditLog" [style=invis, weight=2];
+  "User" -> "SendNotificationEmail" [style=invis, weight=0];
+  "TeacherAvailability" -> "User" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1", label="teacher"];
+  "TeacherAvailability" -> "Semester" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1"];
+  "AvailabilityRefreshRequest" -> "Semester" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1"];
+  "AvailabilityRefreshRequest" -> "Department" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1"];
+  "AvailabilityRefreshRequest" -> "User" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1", label="requested by"];
+  "User" -> "Notification" [dir=both, arrowtail=vee, arrowhead=none, taillabel="1", headlabel="*", label="recipient"];
+  "User" -> "AuditLog" [dir=both, arrowtail=vee, arrowhead=none, taillabel="0..1", headlabel="*", label="actor"];
+  "SendNotificationEmail" -> "Notification" [dir=both, arrowtail=none, arrowhead=vee, style=dashed, label="e-mails"];
+}

@@ -1,0 +1,34 @@
+digraph G {
+  graph [rankdir=TB, newrank=true, nodesep=0.32, ranksep=0.5, pad=0.12, bgcolor="white", fontname="Arial", splines=true];
+  node [shape=plain, fontname="Arial", fontsize=10, fontcolor="#111111"];
+  edge [fontname="Arial", fontsize=8.5, color="#333333", fontcolor="#222222", arrowsize=0.8, penwidth=1, labelfontsize=8.5, labeldistance=1.6, labelangle=-28];
+  "main" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«FastAPI app»</FONT><BR/><B>main.py</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ ALLOWED_ORIGINS: list[str]</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ health(): dict  (GET /health)<BR/>+ generate_timetable(request)  (POST /generate)</TD></TR></TABLE>>];
+  "GenerateRequest" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«BaseModel»</FONT><BR/><B>GenerateRequest</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ section_id: str<BR/>+ section_name: str<BR/>+ assignments: list[Assignment]<BR/>+ rooms: list[Room]<BR/>+ busy: list[Busy]<BR/>+ unavailable: list[Unavailable]<BR/>+ options: Options</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "GenerateResponse" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«BaseModel»</FONT><BR/><B>GenerateResponse</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ status: ok | conflicts<BR/>+ slots: list[GeneratedSlot]<BR/>+ hard_violations: int<BR/>+ soft_penalty: float<BR/>+ problems: list[str]<BR/>+ warnings: list[str]<BR/>+ stats: dict</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "Assignment" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Assignment</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ id: str<BR/>+ course_code: str<BR/>+ course_type: theory | lab<BR/>+ credit_hours: int<BR/>+ teacher_id: str<BR/>+ group_id: str<BR/>+ size: int</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "Room" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Room</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ id: str<BR/>+ name: str<BR/>+ type: classroom | lab<BR/>+ capacity: int</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "Options" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Options</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ seed: int<BR/>+ time_limit: float<BR/>+ population: int<BR/>+ generations: int</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "GeneratedSlot" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>GeneratedSlot</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ course_assignment_id: str<BR/>+ day: Day<BR/>+ start_slot: int<BR/>+ end_slot: int<BR/>+ room_id: str<BR/>+ slot_type: str</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "Busy" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Busy</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ day: Day<BR/>+ start_slot: int<BR/>+ end_slot: int<BR/>+ teacher_id: str<BR/>+ room_id: str</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "Unavailable" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Unavailable</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ teacher_id: str<BR/>+ day: Day<BR/>+ slot: int</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  { rank=same; "main"; }
+  { rank=same; "GenerateRequest"; "GenerateResponse"; }
+  "GenerateRequest" -> "GenerateResponse" [style=invis, weight=2];
+  "main" -> "GenerateRequest" [style=invis, weight=0];
+  { rank=same; "Assignment"; "Room"; "Options"; "GeneratedSlot"; }
+  "Assignment" -> "Room" [style=invis, weight=2];
+  "Room" -> "Options" [style=invis, weight=2];
+  "Options" -> "GeneratedSlot" [style=invis, weight=2];
+  "GenerateRequest" -> "Assignment" [style=invis, weight=0];
+  { rank=same; "Busy"; "Unavailable"; }
+  "Busy" -> "Unavailable" [style=invis, weight=2];
+  "Assignment" -> "Busy" [style=invis, weight=0];
+  "main" -> "GenerateRequest" [dir=both, arrowtail=none, arrowhead=vee, style=dashed, label="accepts"];
+  "main" -> "GenerateResponse" [dir=both, arrowtail=none, arrowhead=vee, style=dashed, label="returns"];
+  "GenerateRequest" -> "Assignment" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="1..40"];
+  "GenerateRequest" -> "Room" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="1..*"];
+  "GenerateRequest" -> "Options" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="1"];
+  "GenerateRequest" -> "Busy" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="*"];
+  "GenerateRequest" -> "Unavailable" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="*"];
+  "GenerateResponse" -> "GeneratedSlot" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="*"];
+}

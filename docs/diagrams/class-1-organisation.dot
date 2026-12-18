@@ -1,0 +1,36 @@
+digraph G {
+  graph [rankdir=TB, newrank=true, nodesep=0.38, ranksep=0.5, pad=0.12, bgcolor="white", fontname="Arial", splines=true];
+  node [shape=plain, fontname="Arial", fontsize=10, fontcolor="#111111"];
+  edge [fontname="Arial", fontsize=8.5, color="#333333", fontcolor="#222222", arrowsize=0.8, penwidth=1, labelfontsize=8.5, labeldistance=1.6, labelangle=-28];
+  "Role" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><FONT POINT-SIZE="8.5">«enumeration»</FONT><BR/><B>Role</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">admin<BR/>hod<BR/>coordinator<BR/>teacher</TD></TR></TABLE>>];
+  "User" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>User</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ email: String<BR/>+ full_name: String<BR/>+ title_prefix: String<BR/>+ role: Role<BR/>+ is_active: Boolean<BR/>+ email_notifications: Boolean</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ get_user_role(): Role<BR/>+ reject_user()</TD></TR></TABLE>>];
+  "Department" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Department</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ name: String<BR/>+ short_code: String<BR/>+ hod: User<BR/>+ coordinator: User<BR/>+ is_active: Boolean</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ department_autonomy(): Boolean</TD></TR></TABLE>>];
+  "DepartmentSettings" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>DepartmentSettings</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ coordinator_autonomy: Boolean<BR/>+ autonomy_granted_by: User<BR/>+ autonomy_granted_at: DateTime</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ notify_autonomy_changed()</TD></TR></TABLE>>];
+  "Course" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Course</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ name: String<BR/>+ short_code: String<BR/>+ credit_hours: Int<BR/>+ course_type: String<BR/>+ is_active: Boolean</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "Room" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Room</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ room_number: String<BR/>+ type: String<BR/>+ capacity: Int<BR/>+ is_active: Boolean</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "Semester" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Semester</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ name: String<BR/>+ start_date: Date<BR/>+ end_date: Date<BR/>+ is_active: Boolean</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "CourseAssignment" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>CourseAssignment</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ assigned_by: User<BR/>+ assigned_at: DateTime</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ notify_course_assignment()</TD></TR></TABLE>>];
+  "Section" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>Section</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ name: String<BR/>+ semester_number: Int</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  "SpecialGroup" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>SpecialGroup</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ name: String<BR/>+ type: String<BR/>+ student_count: Int<BR/>+ source_semester: Int</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ sync_special_group()</TD></TR></TABLE>>];
+  { rank=same; "Role"; "User"; "Department"; "DepartmentSettings"; }
+  { rank=same; "Course"; "Room"; "Semester"; }
+  "Course" -> "Room" [style=invis, weight=2];
+  "Room" -> "Semester" [style=invis, weight=2];
+  "Role" -> "Course" [style=invis, weight=0];
+  { rank=same; "CourseAssignment"; "Section"; }
+  "Course" -> "CourseAssignment" [style=invis, weight=0];
+  { rank=same; "SpecialGroup"; }
+  "CourseAssignment" -> "SpecialGroup" [style=invis, weight=0];
+  "Role" -> "User" [dir=both, arrowtail=vee, arrowhead=none, style=dashed];
+  "User" -> "Department" [dir=both, arrowtail=none, arrowhead=odiamond, taillabel="*", headlabel="1", label="staff"];
+  "Department" -> "DepartmentSettings" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="1"];
+  "Department" -> "Course" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="*"];
+  "Department" -> "Room" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="*"];
+  "Department" -> "Semester" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="*"];
+  "Semester" -> "Section" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="*"];
+  "Section" -> "SpecialGroup" [dir=both, arrowtail=diamond, arrowhead=none, taillabel="1", headlabel="*", label="groups"];
+  "Course" -> "CourseAssignment" [dir=both, arrowtail=vee, arrowhead=none, taillabel="1", headlabel="*"];
+  "User" -> "CourseAssignment" [dir=both, arrowtail=vee, arrowhead=none, taillabel="1", headlabel="*", label="teacher"];
+  "CourseAssignment" -> "Section" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="0..1", label="taught to", labelangle=35, labeldistance=1.8];
+  "CourseAssignment" -> "SpecialGroup" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="0..1", label="or to a group"];
+}

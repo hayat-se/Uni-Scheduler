@@ -1,0 +1,39 @@
+digraph G {
+  graph [rankdir=TB, newrank=true, nodesep=0.32, ranksep=0.5, pad=0.12, bgcolor="white", fontname="Arial", splines=true];
+  node [shape=plain, fontname="Arial", fontsize=10, fontcolor="#111111"];
+  edge [fontname="Arial", fontsize=8.5, color="#333333", fontcolor="#222222", arrowsize=0.8, penwidth=1, labelfontsize=8.5, labeldistance=1.6, labelangle=-28];
+  "LeaveRequest" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>LeaveRequest</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ date: Date<BR/>+ leave_type: String<BR/>+ reason: String<BR/>+ status: String<BR/>+ coordinator_note: String</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ submit_leave_request()<BR/>+ review_leave_request(approve, note)<BR/>+ cancel_leave_request()</TD></TR></TABLE>>];
+  "MakeupRequest" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>MakeupRequest</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ missed_date: Date<BR/>+ preferred_slots: JSON<BR/>+ message: String<BR/>+ status: String<BR/>+ coordinator_note: String</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ request_makeup()<BR/>+ close_makeup_request()</TD></TR></TABLE>>];
+  "User" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>User</B></TD></TR></TABLE>>];
+  "TimetableSlot" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>TimetableSlot</B></TD></TR></TABLE>>];
+  "CourseAssignment" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>CourseAssignment</B></TD></TR></TABLE>>];
+  "ClassAttendance" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>ClassAttendance</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ date: Date<BR/>+ status: String<BR/>+ notes: String</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ validate_class_attendance()</TD></TR></TABLE>>];
+  "MakeupClass" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>MakeupClass</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ missed_date: Date<BR/>+ new_slot_day: Day<BR/>+ new_slot_start: Int<BR/>+ new_slot_end: Int<BR/>+ new_slot_date: Date<BR/>+ mode: String<BR/>+ recommendation_expires_at: DateTime<BR/>+ teacher_response: String<BR/>+ outcome: String</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ respond_to_makeup(accept, reason)<BR/>+ validate_makeup_class()<BR/>+ makeup_clash(): String</TD></TR></TABLE>>];
+  "Room" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>Room</B></TD></TR></TABLE>>];
+  "MissedHoursAlert" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>MissedHoursAlert</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ level: Int<BR/>+ outstanding_hours: Int</TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ refresh_missed_hours_level()<BR/>+ teacher_outstanding_hours(): Int</TD></TR></TABLE>>];
+  "Semester" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="dashed" COLOR="#777777" BGCOLOR="#f1f1f1"><TR><TD><B>Semester</B></TD></TR></TABLE>>];
+  "MissedHoursConfig" [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" COLOR="#1a1a1a" BGCOLOR="#ffffff"><TR><TD BGCOLOR="#ececec" CELLPADDING="5"><B>MissedHoursConfig</B></TD></TR><HR/><TR><TD ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="4">+ warning_threshold: Int<BR/>+ alert_threshold: Int<BR/>+ critical_threshold: Int</TD></TR><HR/><TR><TD HEIGHT="5"></TD></TR></TABLE>>];
+  { rank=same; "LeaveRequest"; "MakeupRequest"; }
+  "LeaveRequest" -> "MakeupRequest" [style=invis, weight=2];
+  { rank=same; "User"; "TimetableSlot"; "CourseAssignment"; }
+  "User" -> "TimetableSlot" [style=invis, weight=2];
+  "TimetableSlot" -> "CourseAssignment" [style=invis, weight=2];
+  "LeaveRequest" -> "User" [style=invis, weight=0];
+  { rank=same; "ClassAttendance"; "MakeupClass"; "Room"; }
+  "ClassAttendance" -> "MakeupClass" [style=invis, weight=2];
+  "User" -> "ClassAttendance" [style=invis, weight=0];
+  { rank=same; "MissedHoursAlert"; "Semester"; "MissedHoursConfig"; }
+  "ClassAttendance" -> "MissedHoursAlert" [style=invis, weight=0];
+  "LeaveRequest" -> "User" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1", label="teacher"];
+  "LeaveRequest" -> "TimetableSlot" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1", label="class"];
+  "MakeupRequest" -> "User" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1"];
+  "MakeupRequest" -> "TimetableSlot" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1"];
+  "MakeupRequest" -> "CourseAssignment" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1"];
+  "TimetableSlot" -> "ClassAttendance" [dir=both, arrowtail=vee, arrowhead=none, taillabel="1", headlabel="*"];
+  "TimetableSlot" -> "MakeupClass" [dir=both, arrowtail=vee, arrowhead=none, taillabel="1", headlabel="*", label="original class"];
+  "MakeupClass" -> "Room" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="0..1"];
+  "MakeupRequest" -> "MakeupClass" [dir=both, arrowtail=vee, arrowhead=none, taillabel="0..1", headlabel="0..1", label="answers"];
+  "User" -> "MissedHoursAlert" [dir=both, arrowtail=vee, arrowhead=none, taillabel="1", headlabel="*", label="teacher"];
+  "MissedHoursAlert" -> "Semester" [dir=both, arrowtail=none, arrowhead=vee, taillabel="*", headlabel="1"];
+  "Semester" -> "MissedHoursConfig" [dir=both, arrowtail=vee, arrowhead=none, taillabel="1", headlabel="*"];
+}
