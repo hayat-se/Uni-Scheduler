@@ -23,7 +23,23 @@ dist-ssr
 *.sln
 *.sw?
 
-# Environment variables
+# Environment variables (.env.example is the template that is committed)
 .env
-.env.local
-.env.production
+.env.*
+!.env.example
+
+# Python (ga-service)
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Supabase CLI
+supabase/.temp/
+supabase/.branches/
+
+# Local-only SQL: test account passwords
+supabase/test-accounts.sql
+
+# Raw screen recordings stay local (blurred copies are in docs/videos/)
+/*.mp4

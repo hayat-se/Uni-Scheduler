@@ -1,0 +1,14 @@
+# Only the web app is deployed to Vercel. Everything else stays local:
+# secrets and SQL with personal data, the generator (Render), docs and tests.
+.env
+.env.*
+supabase/
+ga-service/
+docs/
+.kiro/
+.github/
+dist/
+node_modules/
+src/lib/__tests__/
+*.log
+render.yaml
